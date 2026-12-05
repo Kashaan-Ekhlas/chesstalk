@@ -9,12 +9,14 @@ Chess.com player from the official Published-Data API and renders a collectible 
 a six-axis radar, deterministic strengths/weaknesses, an archetype, AI insights (with a
 deterministic fallback) and a streaming "Ask the Coach" chat.
 
-Current state: Phases 0-2 complete. The repository builds and runs: Go API with stdlib router
+Current state: Phases 0-3 implemented. The repository builds and runs: Go API with stdlib router
 and middleware, Postgres migrations (goose, embedded), SQLC-generated store, Redis/Postgres
 Compose services, API/worker/web containers, CI, lint and Makefile. The PubAPI client is polite
 and live-tested; PGN replay and deterministic per-game fact extraction are implemented with
-golden, fuzz and benchmark coverage. A minimal Next.js shell renders at the web port. Phase 3
-(analysis engine) is next.
+golden, fuzz and benchmark coverage. The pure analysis engine now turns facts into metrics, six
+radar axes, ATK/DEF/MNT/OVR, tiers, archetypes and deterministic strengths/weaknesses, with a
+golden analysis fixture and 92% statement coverage. Phase 3 review and tag are pending; Phase 4
+(persistence, jobs, worker, calibration) is next.
 
 ## Architecture
 
@@ -77,6 +79,23 @@ Request flow (analyse):
   `GameMeta` plus a neutral `pgn.Replay`; the job layer will map PubAPI games to that input. The
   early-window capture/check counts cover only the analysed player's moves inside the first 30
   plies, so they measure that player's aggression rather than the opponent's.
+- **2026-12-05 — One embedded, versioned scoring configuration.** Axis weights, bounds, sample
+  minimums, shrinkage, confidence bands, archetype and tier thresholds, insight rules and the
+  fact-extraction thresholds all live in `internal/analysis/scoring.json` (embedded with
+  `go:embed`, validated on load). `FactConfig` zero values fall back to that file, so there is no
+  second set of hard-coded thresholds. Changing any weight or bound must bump
+  `scoring_version` and be recorded here.
+- **2026-12-05 — `balance_at_20` added and `features_version` bumped to 2.** Early-parity rate is
+  measured at ply 20, which needs a material snapshot that the first fact schema did not keep.
+  Existing rows with `features_version = 1` must be recomputed (the job layer will detect the
+  mismatch); changing scoring alone never requires a refetch, because facts remain PGN-free.
+- **2026-12-05 — Comeback and save are distinct.** A comeback is a win after a material deficit
+  of 3 or more; a save also counts draws. This keeps the resilience axis from duplicating the
+  defence axis's save rate.
+- **2026-12-05 — OVR excludes unavailable axes rather than zero-filling.** ATK/DEF/MNT enter the
+  composite only when they have enough data; when all axes are unavailable the rating score is
+  used alone, and the card is marked provisional. This follows the "never zero-fill" rule and
+  stops a sparse sample from producing an artificially tiny OVR.
 
 ## Upstream API Notes
 
@@ -112,8 +131,8 @@ Postgres, goose migrations, append-only analyses.
 - `players`: lowercase username unique, chess.com player_id, display username, profile JSONB,
   avatar/country/title/status/joined/fetched timestamps.
 - `upstream_cache`: URL primary key, etag, last_modified, body, checked_at.
-- `game_facts`: unique game URL, player_id + end_time index, compact per-game JSON-free facts,
-  `features_version`. No PGNs stored.
+- `game_facts`: unique `(player_id, game_url)`, player_id + end_time index, compact per-game
+  JSON-free facts including `balance_at_20`, `features_version` (now 2). No PGNs stored.
 - `analyses`: append-only; player_id, schema/scoring/features versions, window JSONB, as_of,
   data_through, result JSONB, insights JSONB, llm model/prompt version, created_at; index for
   latest-per-player.
@@ -125,12 +144,44 @@ Postgres, goose migrations, append-only analyses.
 ## Scoring
 
 Pure `internal/analysis`, all thresholds/weights in embedded `scoring.json` and versioned by
-`scoring_version` (starts at 1). Metrics carry `{value, n}`. Normalisation maps configured
-`[lo, hi]` bounds to `[0,1]` with clamping; small samples use shrinkage
-`(n*raw + k*prior)/(n+k)`. Unavailable axes are excluded (never zero-filled). Confidence:
-low < 30 analysed games, medium 30–99, high >= 100.
+`scoring_version` (starts at 1). The engine performs no I/O and never reads the clock: `Analyze`
+takes an explicit `AsOf`, sorts facts deterministically, and returns a `PlayerAnalysis`.
 
-Calibration results and exact bounds are filled in Phase 4 and recorded here.
+Metric set (each `{value, n}`): win/draw/loss rates; score; score as white/black; score against
+higher-rated opponents; approximate performance rating; mate-win share; quick-win share;
+aggression index; opposite-side castling rate; save rate; average loss length; early-collapse
+rate; opening concentration and breadth per colour; score in most-played openings; early-parity
+rate at ply 20; endgame conversion/hold/score; timeout-loss rate; time-trouble rate; comeback
+rate; blown-win rate; post-loss score within 30-minute sessions; monthly score consistency.
+
+Normalisation maps configured `[lo, hi]` bounds to `[0,1]` with clamping; small samples use
+shrinkage `(n*raw + k*prior)/(n+k)` (k=8, neutral prior 0.5). Components below their configured
+`min_n` are skipped, not zero-filled; an axis is available only if at least one component is.
+Six axes, weighted per `scoring.json`: Attack, Defence, Opening, Endgame, Time Management and
+Resilience. ATK/DEF are those axes. MNT = 0.35 time management + 0.35 resilience + 0.30
+conversion, where conversion combines inverted blown-win rate and endgame conversion. OVR =
+0.5 rating score + 0.5 mean of the available ATK/DEF/MNT values; rating score maps 400–2800 to
+0–99 (clamped). If no axes are available the rating score is used alone, never a zero-filled
+axis mean. Confidence: low < 30 games, medium 30–99, high >= 100; fewer than 30 games also
+marks the card provisional.
+
+Archetypes follow the specified order: Queen when OVR >= 85 and the lowest axis >= 65; otherwise
+the axis that leads the second by >= 5 points maps to Knight/Bishop/Rook/King/Pawn; no clear
+leader becomes a provisional Pawn. The second-highest axis supplies `secondary_archetype`.
+Tiers are walnut < 55, brass 55–69, ivory 70–84, emerald >= 85.
+
+Strength and weakness use the 12-rule catalogue in `scoring.json`; each rule has a metric,
+bounds, direction and minimum sample size. The highest shrunk score becomes the strength and the
+lowest (excluding the strength rule) the weakness, with the underlying metric and value in
+`evidence`. Insufficient data returns the explicit `not_enough_data` insight.
+
+Testing: table-driven metric, boundary, shrinkage, composite, archetype, tier, insight and
+error tests; a real-fact golden `testdata/erik_2014_01_05_analysis.json`; determinism and
+input-immutability tests. `go test ./internal/analysis -cover` reports 92.5% of statements.
+Benchmarks on this machine: `BenchmarkExtractFact` 352 ns/op, 16 B/op, 2 allocs/op;
+`BenchmarkAnalyze` 120 µs/op for 200 facts, 159 KB/op, 441 allocs/op.
+
+Calibration results and exact Phase 4 bounds are recorded here once the calibration pass runs.
 
 ## AI
 
@@ -154,8 +205,14 @@ Calibration results and exact bounds are filled in Phase 4 and recorded here.
 - [x] Phase 2 — PGN and facts. Gate: 14-game real fixture parses (8 PGNs with clocks); golden fact
   for game 691695821; fuzz tests for PGN and clock parsing; `go test -race` and lint clean.
   Benchmarks (this machine): `BenchmarkParseFixture` 2.25 ms/op, 780 KB/op, 4374 allocs/op;
-  `BenchmarkExtractFact` 344 ns/op, 8 B/op, 1 alloc/op. CodeRabbit review in progress.
-- [ ] Phase 3 — Analysis engine
+  `BenchmarkExtractFact` 344 ns/op, 8 B/op, 1 alloc/op (pre-`balance_at_20`). CodeRabbit found
+  4 issues; the three PGN issues are fixed in `848a848`, and the fact-config finding was resolved
+  with the Phase 3 embedded configuration. Tagged `phase-2-complete` on `848a848`.
+- [~] Phase 3 — Analysis engine. Implemented: metrics, normalisation, shrinkage, composites,
+  archetypes, tiers, strength/weakness selection, embedded `scoring.json`, versioned contract,
+  `balance_at_20` fact/schema change. Gate evidence: 92.5% statement coverage, exhaustive
+  table-driven and golden tests, determinism and immutability tests, `go test -race` and lint
+  clean. CodeRabbit review and tag pending.
 - [ ] Phase 4 — Persistence, jobs, worker, calibration
 - [ ] Phase 5 — Redis, refresh, compare
 - [ ] Phase 6 — AI
@@ -166,6 +223,16 @@ Calibration results and exact bounds are filled in Phase 4 and recorded here.
 Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
+
+### 2026-12-05 — Phase 2 CodeRabbit round (base `phase-1-complete`, 4 findings)
+
+- **Major:** malformed PGN such as `21` could panic inside the upstream scanner. `Parse` now
+  recovers and returns an error; fuzz seeds and a regression test cover it.
+- **Minor:** a leading blank line caused `headerTags` to return no tags, losing `Result`; header
+  scanning now skips blank lines before the first tag. `Move.SAN` stored coordinate notation; it
+  now uses `chess.AlgebraicNotation.Encode` so captures, castling and check suffixes are SAN.
+  Fact thresholds were hard-coded; they now come from the embedded `scoring.json`, with
+  zero-value fallback (completed as part of Phase 3). All fixed; no disagreements.
 
 ### 2026-12-05 — Phase 1 CodeRabbit round 2 (base 124d520, 12 findings)
 
@@ -250,7 +317,8 @@ Never put real secrets in this file.
 
 ## Known Issues / Tech Debt
 
-- Phases 0-2 only at time of writing; scoring, jobs, AI and the real UI are still ahead.
+- Phase 3 review/tag only; jobs, AI and the real UI are still ahead. Calibration bounds are
+  provisional design values until the Phase 4 pass.
 - `web/tsconfig.tsbuildinfo` was generated during early builds and is currently tracked; remove
   it from the index and ignore generated TS build info in the frontend phase.
 
