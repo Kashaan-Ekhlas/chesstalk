@@ -34,7 +34,16 @@ var ErrEmptyGame = errors.New("pgn contains no moves")
 
 // Parse replays one PGN game and records the annotations the engine needs.
 // Clock comments are optional; missing clocks are normal and never an error.
-func Parse(text string) (Replay, error) {
+func Parse(text string) (replay Replay, err error) {
+	// The upstream scanner panics on a few malformed inputs, so untrusted PGN
+	// text must never escape Parse as a panic.
+	defer func() {
+		if r := recover(); r != nil {
+			replay = Replay{}
+			err = fmt.Errorf("parse pgn: malformed input: %v", r)
+		}
+	}()
+	text = strings.TrimLeft(text, "\ufeff \t\r\n")
 	if strings.TrimSpace(text) == "" {
 		return Replay{}, ErrEmptyGame
 	}
@@ -64,7 +73,7 @@ func Parse(text string) (Replay, error) {
 		return Replay{}, fmt.Errorf("pgn replay produced %d positions for %d moves", len(positions), len(moves))
 	}
 
-	replay := Replay{
+	replay = Replay{
 		Tags:             tags,
 		Moves:            make([]Move, 0, len(moves)),
 		MaterialAfter:    make([]int, 0, len(moves)),
@@ -95,7 +104,7 @@ func Parse(text string) (Replay, error) {
 
 		move := Move{
 			Ply:      i + 1,
-			SAN:      mv.String(),
+			SAN:      chess.AlgebraicNotation{}.Encode(before, mv),
 			Clock:    clock,
 			HasClock: hasClock,
 			Capture:  isCapture(before, mv, pieceType),
@@ -295,9 +304,15 @@ func queensOff(board *chess.Board) bool {
 func headerTags(text string) map[string]string {
 	tags := make(map[string]string)
 	lines := strings.Split(text, "\n")
+	started := false
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if !started {
+			if line == "" {
+				continue // tolerate blank lines before the header section
+			}
+			started = true
+		} else if line == "" {
 			break // header section ended
 		}
 		if !strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]") {

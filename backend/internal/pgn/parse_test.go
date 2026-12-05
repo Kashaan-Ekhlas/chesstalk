@@ -152,6 +152,46 @@ func TestParseRejectsEmpty(t *testing.T) {
 	}
 }
 
+func TestParseLeadingBlankLines(t *testing.T) {
+	r, err := Parse("\n\n" + matePGN)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if r.Result != ResultWhiteWin {
+		t.Errorf("result = %v, want white win", r.Result)
+	}
+	if r.Tags["TimeControl"] != "600" {
+		t.Errorf("TimeControl = %q, want 600", r.Tags["TimeControl"])
+	}
+	if !r.Checkmate {
+		t.Error("checkmate not detected")
+	}
+}
+
+func TestParseUsesSAN(t *testing.T) {
+	r, err := Parse(matePGN)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	want := []string{"e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"}
+	if len(r.Moves) != len(want) {
+		t.Fatalf("moves = %d, want %d", len(r.Moves), len(want))
+	}
+	for i, san := range want {
+		if r.Moves[i].SAN != san {
+			t.Errorf("move %d SAN = %q, want %q", i+1, r.Moves[i].SAN, san)
+		}
+	}
+}
+
+func TestParseMalformedInputDoesNotPanic(t *testing.T) {
+	for _, text := range []string{"21", "1", "[Event", "\x00\x01"} {
+		if _, err := Parse(text); err == nil {
+			t.Errorf("Parse(%q) = nil error, want error", text)
+		}
+	}
+}
+
 func FuzzParseClock(f *testing.F) {
 	for _, seed := range []string{"0:05:00", "1:02:03.4", "0:03", "", "banana", "::::", "999999:999999:999999"} {
 		f.Add(seed)
@@ -166,6 +206,8 @@ func FuzzParseClock(f *testing.F) {
 func FuzzParse(f *testing.F) {
 	f.Add(matePGN)
 	f.Add(castlePGN)
+	f.Add("\n\n" + matePGN)
+	f.Add("21")
 	f.Add("not a pgn at all")
 	if pgn := fixtureGame(f); pgn != "" {
 		f.Add(pgn)
