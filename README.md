@@ -19,9 +19,9 @@ cp .env.example .env
 make up
 ```
 
-- Web: <http://localhost:3000>
-- API: <http://localhost:8080>
-- Health: <http://localhost:8080/healthz>
+- Web: <http://localhost:3080>
+- API: <http://localhost:8088>
+- Health: <http://localhost:8088/healthz>
 
 No LLM key is required: insights fall back to deterministic template text.
 

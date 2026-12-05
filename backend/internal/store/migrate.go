@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -12,36 +13,36 @@ import (
 )
 
 // Migrate applies all pending goose migrations using the embedded SQL files.
-func Migrate(dsn string) error {
+func Migrate(ctx context.Context, dsn string) error {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return fmt.Errorf("open migration database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 
-	goose.SetBaseFS(migrations.FS)
-	if err := goose.SetDialect("postgres"); err != nil {
-		return fmt.Errorf("set goose dialect: %w", err)
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
+	if err != nil {
+		return fmt.Errorf("create migration provider: %w", err)
 	}
-	if err := goose.Up(db, "."); err != nil {
+	if _, err := provider.Up(ctx); err != nil {
 		return fmt.Errorf("run migrations: %w", err)
 	}
 	return nil
 }
 
 // MigrateDown rolls back one migration. Used by maintenance tooling.
-func MigrateDown(dsn string) error {
+func MigrateDown(ctx context.Context, dsn string) error {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return fmt.Errorf("open migration database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 
-	goose.SetBaseFS(migrations.FS)
-	if err := goose.SetDialect("postgres"); err != nil {
-		return fmt.Errorf("set goose dialect: %w", err)
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
+	if err != nil {
+		return fmt.Errorf("create migration provider: %w", err)
 	}
-	if err := goose.Down(db, "."); err != nil && !errors.Is(err, goose.ErrNoNextVersion) {
+	if _, err := provider.Down(ctx); err != nil && !errors.Is(err, goose.ErrNoNextVersion) {
 		return fmt.Errorf("roll back migration: %w", err)
 	}
 	return nil

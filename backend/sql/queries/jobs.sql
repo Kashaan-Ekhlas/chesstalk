@@ -57,7 +57,7 @@ WHERE id = @id AND status = 'running' AND locked_by = @worker_id;
 UPDATE jobs
 SET status = 'failed', last_error = @last_error, locked_by = NULL,
     locked_at = NULL, updated_at = now()
-WHERE id = @id AND status IN ('running', 'queued');
+WHERE id = @id AND status = 'running' AND locked_by = @worker_id;
 
 -- name: RequeueStaleJobs :many
 UPDATE jobs

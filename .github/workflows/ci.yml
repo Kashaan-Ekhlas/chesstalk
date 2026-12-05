@@ -59,6 +59,7 @@ jobs:
           cd backend
           sqlc generate
           git diff --exit-code -- internal/store/db
+          test -z "$(git status --porcelain -- internal/store/db)"
       - name: migrations up/down
         run: |
           cd backend

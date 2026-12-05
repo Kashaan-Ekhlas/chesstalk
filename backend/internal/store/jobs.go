@@ -46,7 +46,9 @@ type EnqueueInput struct {
 }
 
 // EnqueueJob inserts a job, or returns the existing queued/running job with
-// the same dedupe key. This makes POST /analyze idempotent.
+// the same dedupe key. This makes POST /analyze idempotent. Under Read
+// Committed, a concurrent insert can make DO NOTHING skip while the fallback
+// SELECT cannot yet see the other row; a bounded fresh lookup closes that race.
 func (s *Store) EnqueueJob(ctx context.Context, in EnqueueInput) (Job, error) {
 	maxAttempts := in.MaxAttempts
 	if maxAttempts < 1 {
@@ -59,9 +61,20 @@ func (s *Store) EnqueueJob(ctx context.Context, in EnqueueInput) (Job, error) {
 		Kind:        in.Kind,
 		Payload:     in.Payload,
 		DedupeKey:   in.DedupeKey,
-		MaxAttempts: int32(maxAttempts),
+		MaxAttempts: safeInt32(maxAttempts),
 	})
 	if err != nil {
+		if errors.Is(mapErr(err), ErrNotFound) && in.DedupeKey != nil {
+			for range 3 {
+				existing, ok, lookupErr := s.ActiveJobByDedupe(ctx, *in.DedupeKey)
+				if lookupErr != nil {
+					return Job{}, lookupErr
+				}
+				if ok {
+					return existing, nil
+				}
+			}
+		}
 		return Job{}, fmt.Errorf("enqueue job: %w", err)
 	}
 	return toJob(db.Job(row)), nil
@@ -139,8 +152,8 @@ func (s *Store) RetryJob(ctx context.Context, id int64, workerID, lastError stri
 }
 
 // FailJob terminally fails a job.
-func (s *Store) FailJob(ctx context.Context, id int64, lastError string) error {
-	n, err := s.q.FailJob(ctx, db.FailJobParams{ID: id, LastError: &lastError})
+func (s *Store) FailJob(ctx context.Context, id int64, workerID, lastError string) error {
+	n, err := s.q.FailJob(ctx, db.FailJobParams{ID: id, WorkerID: &workerID, LastError: &lastError})
 	if err != nil {
 		return fmt.Errorf("fail job %d: %w", id, err)
 	}

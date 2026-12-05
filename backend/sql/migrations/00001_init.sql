@@ -32,7 +32,7 @@ CREATE TABLE upstream_cache (
 CREATE TABLE game_facts (
     id                    BIGSERIAL PRIMARY KEY,
     player_id             BIGINT NOT NULL REFERENCES players (id) ON DELETE CASCADE,
-    game_url              TEXT NOT NULL UNIQUE,
+    game_url              TEXT NOT NULL,
     end_time              TIMESTAMPTZ NOT NULL,
     time_class            TEXT NOT NULL,
     color                 TEXT NOT NULL CHECK (color IN ('white', 'black')),
@@ -63,7 +63,8 @@ CREATE TABLE game_facts (
     time_control          TEXT,
     features_version      INTEGER NOT NULL,
     created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT game_facts_player_game_unique UNIQUE (player_id, game_url)
 );
 CREATE INDEX game_facts_player_end_idx ON game_facts (player_id, end_time DESC);
 CREATE INDEX game_facts_player_class_end_idx ON game_facts (player_id, time_class, end_time DESC);

@@ -34,7 +34,7 @@ sqlc: ## Regenerate SQLC code
 	cd backend && $(SQLC) generate
 
 sqlc-check: ## Fail if generated SQLC code is out of date
-	cd backend && $(SQLC) generate && git diff --exit-code -- internal/store/db
+	cd backend && $(SQLC) generate && git diff --exit-code -- internal/store/db && test -z "$$(git status --porcelain -- internal/store/db)"
 
 test: ## Unit tests (no external services required)
 	cd backend && $(GO) test -race -shuffle=on ./...

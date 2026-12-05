@@ -145,14 +145,32 @@ Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
 
-No CodeRabbit rounds yet.
+### 2026-12-05 — Phase 0 CodeRabbit round 1 (base 124d520, 16 findings)
+
+All accepted and fixed; no disagreements or deferrals.
+
+- **Critical:** Next.js 15.1.6 had a patched RCE advisory; upgraded to 15.5.29 (latest 15.x
+  backport) and regenerated the lockfile. Verified `next build`.
+- **Major:** Dockerfile pinned `TARGETARCH=amd64` (breaks ARM builds) -> removed defaults.
+  `game_facts.game_url` was globally unique (two analysed players could not share a game) ->
+  `UNIQUE (player_id, game_url)` and matching upsert target. Nested `WithTx` could commit
+  separately -> nested calls now join the active transaction. Compose published DB/Redis on all
+  interfaces -> bound to `127.0.0.1`. `FailJob` could fail another worker's job -> now requires
+  `locked_by`. Web rewrite destination was baked at build time -> `API_URL_INTERNAL` build arg
+  and Compose build arg. `web/.dockerignore` did not exclude env files -> excluded.
+- **Minor:** SQLC drift check now rejects untracked generated files (CI + Makefile); User-Agent
+  validation requires an actual email/URL after "contact"; config tests set a full baseline
+  environment; feedback limit counts runes not bytes; goose global setters replaced by an
+  instance `Provider` with context; enqueue race gets a bounded fresh lookup; docs use host
+  ports 3080/8088/5544/6390.
+- **Trivial:** migration entrypoints take `context.Context`.
 
 ## How To Run
 
 ```bash
 cp .env.example .env        # fill CHESSCOM_USER_AGENT contact; GEMINI_API_KEY optional
 make up                     # postgres, redis, api, worker, web
-# web: http://localhost:3000   api: http://localhost:8080
+# web: http://localhost:3080   api: http://localhost:8088
 ```
 
 Local toolchain (this machine): host Go 1.22.2 plus auto-downloaded Go 1.26 toolchain, Docker 29,
@@ -169,14 +187,14 @@ These are environment/config details, not product changes.
 | Name | Purpose | Example |
 |---|---|---|
 | `HTTP_ADDR` | API listen address | `:8080` |
-| `DATABASE_URL` | Postgres DSN | `postgres://chesstalk:chesstalk@localhost:5433/chesstalk?sslmode=disable` |
-| `REDIS_URL` | Redis URL | `redis://localhost:6380/0` |
+| `DATABASE_URL` | Postgres DSN | `postgres://chesstalk:chesstalk@localhost:5544/chesstalk?sslmode=disable` |
+| `REDIS_URL` | Redis URL | `redis://localhost:6390/0` |
 | `CHESSCOM_BASE_URL` | PubAPI base | `https://api.chess.com/pub` |
 | `CHESSCOM_USER_AGENT` | Required contact UA | `chesstalk/0.1 (contact: you@example.com)` |
 | `GEMINI_API_KEY` | Optional LLM key | *(secret)* |
 | `LLM_MODEL` | Gemini model | `gemini-2.0-flash` |
 | `LLM_DAILY_CAP` | Daily LLM request cap | `100` |
-| `CORS_ORIGINS` | Allowed web origins | `http://localhost:3000` |
+| `CORS_ORIGINS` | Allowed web origins | `http://localhost:3080` |
 | `ANALYSIS_WINDOW_MONTHS` | Months considered | `12` |
 | `ANALYSIS_MAX_GAMES` | Game cap | `3000` |
 | `REFRESH_COOLDOWN` | Per-player refresh cooldown | `1h` |
@@ -213,5 +231,9 @@ Never put real secrets in this file.
   images, Next.js shell with bundled OFL fonts and the wooden-board design tokens, Makefile,
   golangci config, CodeRabbit config, GitHub Actions, README. Why: a tested, runnable base so
   later phases only add domain code.
+- **2026-12-05 — Phase 0 review fixes.** Addressed all 16 CodeRabbit findings (Next.js advisory,
+  Docker architecture, per-player game uniqueness, nested transactions, job ownership, loopback
+  ports, build-time web proxy, SQLC drift, context/UA validation, rune limits). Why: close the
+  security and data-integrity gaps before building on the foundation.
 - **2026-12-05 — Project context created.** Captured architecture, decisions, API quirks,
   data model, scoring and AI plans before writing code.

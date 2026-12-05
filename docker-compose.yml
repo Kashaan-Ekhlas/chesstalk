@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: chesstalk
       POSTGRES_DB: chesstalk
     ports:
-      - "5544:5432"
+      - "127.0.0.1:5544:5432"
     volumes:
       - chesstalk-postgres:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +21,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
-      - "6390:6379"
+      - "127.0.0.1:6390:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -43,11 +43,11 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gemini-2.5-flash}
       LLM_DAILY_CAP: ${LLM_DAILY_CAP:-100}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3080}
       AUTO_MIGRATE: "true"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
-      - "8088:8080"
+      - "127.0.0.1:8088:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -87,11 +87,13 @@ services:
     build:
       context: ./web
       dockerfile: Dockerfile
+      args:
+        API_URL_INTERNAL: http://api:8080
     environment:
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8088}
       API_URL_INTERNAL: http://api:8080
     ports:
-      - "3080:3000"
+      - "127.0.0.1:3080:3000"
     depends_on:
       api:
         condition: service_healthy

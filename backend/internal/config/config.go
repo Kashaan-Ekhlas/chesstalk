@@ -160,8 +160,13 @@ func validateUserAgent(ua string) error {
 		return errors.New("CHESSCOM_USER_AGENT is required and must include contact information")
 	}
 	low := strings.ToLower(ua)
-	if !strings.Contains(low, "contact") && !strings.Contains(ua, "@") {
+	if !strings.Contains(low, "contact") {
 		return errors.New("CHESSCOM_USER_AGENT must include contact information, e.g. 'chesstalk/0.1 (contact: you@example.com)'")
+	}
+	contact := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(low, "contact"), ")"))
+	contact = strings.TrimSpace(strings.TrimPrefix(contact, ":"))
+	if !strings.Contains(contact, "@") && !strings.Contains(contact, "http://") && !strings.Contains(contact, "https://") {
+		return errors.New("CHESSCOM_USER_AGENT must include a real contact email or URL, not just the word 'contact'")
 	}
 	for _, placeholder := range []string{DefaultUserAgentContact, "your-email@example.com", "you@example.com", "example.com>"} {
 		if strings.Contains(low, strings.ToLower(placeholder)) {

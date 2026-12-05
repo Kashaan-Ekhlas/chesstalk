@@ -188,7 +188,7 @@ INSERT INTO game_facts (
     $24, $25, $26, $27,
     $28, $29, $30, $31, now()
 )
-ON CONFLICT (game_url) DO UPDATE SET
+ON CONFLICT (player_id, game_url) DO UPDATE SET
     end_time = EXCLUDED.end_time,
     time_class = EXCLUDED.time_class,
     color = EXCLUDED.color,

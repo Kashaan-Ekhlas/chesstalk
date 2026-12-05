@@ -13,6 +13,12 @@ func setValidEnv(t *testing.T) {
 	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
 	t.Setenv("CHESSCOM_USER_AGENT", "chesstalk/0.1 (contact: dev@real-domain.test)")
 	t.Setenv("CORS_ORIGINS", "http://localhost:3000, https://example.test")
+	t.Setenv("HTTP_ADDR", ":8080")
+	t.Setenv("LOG_LEVEL", "info")
+	t.Setenv("ANALYSIS_WINDOW_MONTHS", "12")
+	t.Setenv("ANALYSIS_MAX_GAMES", "3000")
+	t.Setenv("ANALYSIS_TIME_CLASS", "")
+	t.Setenv("LLM_MODEL", "gemini-2.5-flash")
 }
 
 func TestLoadDefaults(t *testing.T) {
@@ -50,6 +56,15 @@ func TestLoadRejectsMissingContact(t *testing.T) {
 	_, err := Load()
 	if err == nil || !strings.Contains(err.Error(), "contact") {
 		t.Fatalf("Load() error = %v, want contact error", err)
+	}
+}
+
+func TestLoadRejectsContactKeywordWithoutAddress(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("CHESSCOM_USER_AGENT", "chesstalk/0.1 (contact)")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "email or URL") {
+		t.Fatalf("Load() error = %v, want contact address error", err)
 	}
 }
 

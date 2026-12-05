@@ -14,7 +14,7 @@ INSERT INTO game_facts (
     @max_advantage, @endgame_reached, @endgame_entry_balance, @won_by_mate,
     @comeback, @blown_win, @time_control, @features_version, now()
 )
-ON CONFLICT (game_url) DO UPDATE SET
+ON CONFLICT (player_id, game_url) DO UPDATE SET
     end_time = EXCLUDED.end_time,
     time_class = EXCLUDED.time_class,
     color = EXCLUDED.color,

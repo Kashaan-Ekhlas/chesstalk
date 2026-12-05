@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
@@ -87,7 +88,7 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Message = strings.TrimSpace(req.Message)
-	if req.Message == "" || len(req.Message) > 1000 {
+	if req.Message == "" || utf8.RuneCountInString(req.Message) > 1000 || len(req.Message) > 4000 {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_message", "Message must be between 1 and 1000 characters.", nil)
 		return
 	}

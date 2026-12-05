@@ -34,7 +34,7 @@ func run() error {
 	defer stop()
 
 	if cfg.AutoMigrate {
-		if err := store.Migrate(cfg.DatabaseURL); err != nil {
+		if err := store.Migrate(ctx, cfg.DatabaseURL); err != nil {
 			return fmt.Errorf("migrate database: %w", err)
 		}
 	}

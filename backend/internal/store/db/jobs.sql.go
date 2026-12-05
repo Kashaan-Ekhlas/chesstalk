@@ -152,16 +152,17 @@ const failJob = `-- name: FailJob :execrows
 UPDATE jobs
 SET status = 'failed', last_error = $1, locked_by = NULL,
     locked_at = NULL, updated_at = now()
-WHERE id = $2 AND status IN ('running', 'queued')
+WHERE id = $2 AND status = 'running' AND locked_by = $3
 `
 
 type FailJobParams struct {
 	LastError *string `json:"last_error"`
 	ID        int64   `json:"id"`
+	WorkerID  *string `json:"worker_id"`
 }
 
 func (q *Queries) FailJob(ctx context.Context, arg FailJobParams) (int64, error) {
-	result, err := q.db.Exec(ctx, failJob, arg.LastError, arg.ID)
+	result, err := q.db.Exec(ctx, failJob, arg.LastError, arg.ID, arg.WorkerID)
 	if err != nil {
 		return 0, err
 	}

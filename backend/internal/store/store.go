@@ -20,6 +20,7 @@ var ErrNotFound = errors.New("not found")
 type Store struct {
 	pool *pgxpool.Pool
 	q    *db.Queries
+	tx   pgx.Tx
 }
 
 // New returns a Store backed by pool.
@@ -63,6 +64,9 @@ func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 // WithTx runs fn inside a transaction, committing on success and rolling back
 // on error or panic.
 func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) (err error) {
+	if s.tx != nil {
+		return fn(s)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -83,7 +87,7 @@ func (s *Store) WithTx(ctx context.Context, fn func(*Store) error) (err error) {
 			err = fmt.Errorf("commit transaction: %w", err)
 		}
 	}()
-	return fn(&Store{pool: s.pool, q: db.New(tx)})
+	return fn(&Store{pool: s.pool, q: db.New(tx), tx: tx})
 }
 
 func mapErr(err error) error {
