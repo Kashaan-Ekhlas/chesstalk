@@ -1,0 +1,143 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --liquorice: #1a0f0a;
+  --brass: #6b4423;
+  --glaze: #c77b4a;
+  --egghead: #e8c9a0;
+  --midori: #2d5a3d;
+  --liquorice-soft: #2a1a12;
+  --egghead-dim: #d8b485;
+  --midori-deep: #1e3d29;
+  --glaze-bright: #d98f5f;
+  --danger: #a33a2a;
+}
+
+* {
+  border-color: var(--brass);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--liquorice);
+  color: var(--egghead);
+  font-family: var(--font-inter), system-ui, sans-serif;
+  font-size: 17px;
+  line-height: 1.6;
+  min-height: 100vh;
+}
+
+/* Fixed, CSS-only wooden board as scenery. Panels are opaque. */
+.board {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-color: var(--glaze);
+  background-image: conic-gradient(
+    var(--egghead) 25%,
+    var(--glaze) 0 50%,
+    var(--egghead) 0 75%,
+    var(--glaze) 0
+  );
+  background-size: clamp(96px, 16vw, 192px) clamp(96px, 16vw, 192px);
+}
+
+.board::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--liquorice) 72%, transparent);
+}
+
+.board::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse at center,
+      transparent 35%,
+      color-mix(in srgb, var(--liquorice) 88%, transparent) 100%
+    ),
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.012 0.4' numOctaves='2' seed='4'/><feColorMatrix values='0 0 0 0 0.1  0 0 0 0 0.06  0 0 0 0 0.04  0 0 0 0.35 0'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>");
+  mix-blend-mode: multiply;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .board {
+    animation: drift 90s linear infinite;
+  }
+}
+
+@keyframes drift {
+  to {
+    background-position: 192px 192px;
+  }
+}
+
+::selection {
+  background: var(--glaze);
+  color: var(--liquorice);
+}
+
+:focus-visible {
+  outline: 3px solid var(--liquorice);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--egghead);
+}
+
+.panel {
+  background: var(--egghead);
+  color: var(--liquorice);
+  border: 2px solid var(--brass);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 1px 2px rgba(26, 15, 10, 0.25),
+    0 10px 30px rgba(26, 15, 10, 0.45);
+}
+
+.felt {
+  background: var(--midori);
+  color: var(--egghead);
+  border: 2px solid var(--brass);
+  border-radius: 12px;
+}
+
+.dark-panel {
+  background: var(--liquorice);
+  color: var(--egghead);
+  border: 1px solid var(--brass);
+  border-radius: 12px;
+}
+
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -100px;
+  z-index: 100;
+  background: var(--egghead);
+  color: var(--liquorice);
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  top: 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
