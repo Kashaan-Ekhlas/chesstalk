@@ -13,7 +13,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/contact"
 )
 
 const (
@@ -23,7 +26,11 @@ const (
 	defaultMaxResponseSize = 64 << 20
 )
 
-var usernameRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,50}$`)
+var (
+	usernameRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,50}$`)
+	titleRE    = regexp.MustCompile(`^[A-Z]{1,3}$`)
+	countryRE  = regexp.MustCompile(`^[A-Z]{2}$`)
+)
 
 // ValidateUsername rejects anything that is not a plausible Chess.com username.
 // Callers must still use url.PathEscape when building URLs.
@@ -63,6 +70,9 @@ type Config struct {
 	Sleep            func(context.Context, time.Duration) error
 	Clock            func() time.Time
 	Log              *slog.Logger
+	// Limiter optionally shares the process-wide serial request limiter. When
+	// nil, the client creates its own size-1 limiter.
+	Limiter *Limiter
 }
 
 // Client is a polite, serial Chess.com Published-Data API client.
@@ -78,7 +88,37 @@ type Client struct {
 	sleep            func(context.Context, time.Duration) error
 	clock            func() time.Time
 	log              *slog.Logger
-	sem              chan struct{}
+	limiter          *Limiter
+
+	cooldownMu    sync.Mutex
+	cooldownUntil time.Time
+}
+
+// Limiter serialises upstream requests. Share one instance across every client
+// in a process to preserve the one-request-at-a-time rule.
+type Limiter struct {
+	sem chan struct{}
+}
+
+// NewLimiter returns a size-1 upstream request limiter.
+func NewLimiter() *Limiter { return &Limiter{sem: make(chan struct{}, 1)} }
+
+func (l *Limiter) acquire(ctx context.Context) error {
+	if l == nil {
+		return nil
+	}
+	select {
+	case l.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l *Limiter) release() {
+	if l != nil {
+		<-l.sem
+	}
 }
 
 // New validates cfg and returns a client with a one-request serial limiter.
@@ -94,8 +134,8 @@ func New(cfg Config) (*Client, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("CHESSCOM_BASE_URL scheme must be http or https")
 	}
-	if strings.TrimSpace(cfg.UserAgent) == "" {
-		return nil, errors.New("CHESSCOM_USER_AGENT is required")
+	if err := contact.ValidateUserAgent(cfg.UserAgent); err != nil {
+		return nil, err
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
@@ -109,10 +149,13 @@ func New(cfg Config) (*Client, error) {
 				TLSHandshakeTimeout:   10 * time.Second,
 				ResponseHeaderTimeout: 30 * time.Second,
 			},
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
 		}
+	} else {
+		clone := *hc
+		hc = &clone
+	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
 	maxRetries := cfg.MaxRetries
 	if maxRetries <= 0 {
@@ -142,6 +185,10 @@ func New(cfg Config) (*Client, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	limiter := cfg.Limiter
+	if limiter == nil {
+		limiter = NewLimiter()
+	}
 	return &Client{
 		baseURL:          base,
 		userAgent:        cfg.UserAgent,
@@ -154,12 +201,15 @@ func New(cfg Config) (*Client, error) {
 		sleep:            sleep,
 		clock:            clock,
 		log:              log,
-		sem:              make(chan struct{}, 1),
+		limiter:          limiter,
 	}, nil
 }
 
 // Player fetches /player/{username}.
 func (c *Client) Player(ctx context.Context, username string) (Player, error) {
+	if err := ValidateUsername(username); err != nil {
+		return Player{}, err
+	}
 	var out Player
 	if err := c.getJSON(ctx, c.playerURL(username), &out); err != nil {
 		return Player{}, err
@@ -169,6 +219,9 @@ func (c *Client) Player(ctx context.Context, username string) (Player, error) {
 
 // Stats fetches /player/{username}/stats.
 func (c *Client) Stats(ctx context.Context, username string) (Stats, error) {
+	if err := ValidateUsername(username); err != nil {
+		return Stats{}, err
+	}
 	var out Stats
 	if err := c.getJSON(ctx, c.playerURL(username)+"/stats", &out); err != nil {
 		return Stats{}, err
@@ -178,6 +231,9 @@ func (c *Client) Stats(ctx context.Context, username string) (Stats, error) {
 
 // Archives fetches /player/{username}/games/archives.
 func (c *Client) Archives(ctx context.Context, username string) (Archives, error) {
+	if err := ValidateUsername(username); err != nil {
+		return Archives{}, err
+	}
 	var out Archives
 	if err := c.getJSON(ctx, c.playerURL(username)+"/games/archives", &out); err != nil {
 		return Archives{}, err
@@ -201,7 +257,7 @@ func (c *Client) MonthGames(ctx context.Context, username string, year, month in
 // TitledPlayers fetches /titled/{title} for calibration discovery.
 func (c *Client) TitledPlayers(ctx context.Context, title string) (TitledPlayers, error) {
 	title = strings.ToUpper(strings.TrimSpace(title))
-	if !regexp.MustCompile(`^[A-Z]{1,3}$`).MatchString(title) {
+	if !titleRE.MatchString(title) {
 		return TitledPlayers{}, fmt.Errorf("invalid title %q", title)
 	}
 	var out TitledPlayers
@@ -214,7 +270,7 @@ func (c *Client) TitledPlayers(ctx context.Context, title string) (TitledPlayers
 // CountryPlayers fetches /country/{iso}/players for calibration discovery.
 func (c *Client) CountryPlayers(ctx context.Context, iso string) (CountryPlayers, error) {
 	iso = strings.ToUpper(strings.TrimSpace(iso))
-	if !regexp.MustCompile(`^[A-Z]{2}$`).MatchString(iso) {
+	if !countryRE.MatchString(iso) {
 		return CountryPlayers{}, fmt.Errorf("invalid country code %q", iso)
 	}
 	var out CountryPlayers
@@ -315,6 +371,9 @@ func (c *Client) get(ctx context.Context, endpoint string) ([]byte, error) {
 	current := endpoint
 	followedRedirect := false
 	for attempt := 0; attempt <= c.maxRetries; attempt++ {
+		if err := c.waitCooldown(ctx); err != nil {
+			return nil, err
+		}
 		resp, body, err := c.doOnce(ctx, current, cached, hasCached && current == endpoint) //nolint:bodyclose // doOnce always closes the body
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -361,11 +420,12 @@ func (c *Client) get(ctx context.Context, endpoint string) ([]byte, error) {
 			return nil, fmt.Errorf("%w: %s", ErrGone, endpoint)
 		case resp.StatusCode == http.StatusTooManyRequests:
 			retryAfter := c.parseRetryAfter(resp.Header.Get("Retry-After"))
-			if attempt < c.maxRetries {
-				delay := retryAfter
-				if delay <= 0 {
-					delay = c.backoff(attempt)
-				}
+			delay := retryAfter
+			if delay <= 0 {
+				delay = c.backoff(attempt)
+			}
+			c.setCooldown(delay)
+			if attempt < c.maxRetries && (retryAfter <= 0 || retryAfter <= c.maxRetryAfter) {
 				c.log.WarnContext(ctx, "upstream rate limited, backing off",
 					slog.String("url", endpoint), slog.Duration("delay", delay))
 				if err := c.sleep(ctx, delay); err != nil {
@@ -375,8 +435,15 @@ func (c *Client) get(ctx context.Context, endpoint string) ([]byte, error) {
 			}
 			return nil, &RateLimitError{RetryAfter: retryAfter}
 		case resp.StatusCode >= 500:
-			if attempt < c.maxRetries {
-				delay := c.backoff(attempt)
+			retryAfter := c.parseRetryAfter(resp.Header.Get("Retry-After"))
+			if retryAfter > 0 {
+				c.setCooldown(retryAfter)
+			}
+			if attempt < c.maxRetries && (retryAfter <= 0 || retryAfter <= c.maxRetryAfter) {
+				delay := retryAfter
+				if delay <= 0 {
+					delay = c.backoff(attempt)
+				}
 				c.log.WarnContext(ctx, "upstream server error, retrying",
 					slog.String("url", endpoint), slog.Int("status", resp.StatusCode), slog.Duration("delay", delay))
 				if err := c.sleep(ctx, delay); err != nil {
@@ -393,10 +460,10 @@ func (c *Client) get(ctx context.Context, endpoint string) ([]byte, error) {
 }
 
 func (c *Client) doOnce(ctx context.Context, rawURL string, cached CachedResponse, useConditional bool) (*http.Response, []byte, error) {
-	if err := c.acquire(ctx); err != nil {
+	if err := c.limiter.acquire(ctx); err != nil {
 		return nil, nil, err
 	}
-	defer func() { <-c.sem }()
+	defer c.limiter.release()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
@@ -434,12 +501,29 @@ func (c *Client) doOnce(ctx context.Context, rawURL string, cached CachedRespons
 	return resp, body, nil
 }
 
-func (c *Client) acquire(ctx context.Context) error {
-	select {
-	case c.sem <- struct{}{}:
+func (c *Client) waitCooldown(ctx context.Context) error {
+	c.cooldownMu.Lock()
+	until := c.cooldownUntil
+	c.cooldownMu.Unlock()
+	if until.IsZero() {
 		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	}
+	remaining := until.Sub(c.clock())
+	if remaining <= 0 {
+		return nil
+	}
+	return c.sleep(ctx, remaining)
+}
+
+func (c *Client) setCooldown(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	until := c.clock().Add(d)
+	c.cooldownMu.Lock()
+	defer c.cooldownMu.Unlock()
+	if until.After(c.cooldownUntil) {
+		c.cooldownUntil = until
 	}
 }
 
@@ -484,11 +568,17 @@ func (c *Client) parseRetryAfter(value string) time.Duration {
 		return 0
 	}
 	if secs, err := strconv.Atoi(value); err == nil {
-		d := time.Duration(secs) * time.Second
-		return clampDuration(d, 0, c.maxRetryAfter)
+		if secs < 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
 	}
 	if t, err := http.ParseTime(value); err == nil {
-		return clampDuration(t.Sub(c.clock()), 0, c.maxRetryAfter)
+		d := t.Sub(c.clock())
+		if d < 0 {
+			return 0
+		}
+		return d
 	}
 	return 0
 }
@@ -513,16 +603,6 @@ func isRedirect(status int) bool {
 	default:
 		return false
 	}
-}
-
-func clampDuration(d, lo, hi time.Duration) time.Duration {
-	if d < lo {
-		return lo
-	}
-	if d > hi {
-		return hi
-	}
-	return d
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {

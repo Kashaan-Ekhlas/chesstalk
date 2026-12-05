@@ -17,12 +17,31 @@ import (
 
 func newTestClient(t *testing.T, base string, cache Cache, sleep func(context.Context, time.Duration) error) *Client {
 	t.Helper()
+	now := time.Now()
+	var mu sync.Mutex
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	slept := func(ctx context.Context, d time.Duration) error {
+		if sleep != nil {
+			if err := sleep(ctx, d); err != nil {
+				return err
+			}
+		}
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+		return nil
+	}
 	c, err := New(Config{
 		BaseURL:    base,
 		UserAgent:  "chesstalk-test (contact: test@example.test)",
 		Cache:      cache,
 		RetryBase:  time.Millisecond,
-		Sleep:      sleep,
+		Sleep:      slept,
+		Clock:      clock,
 		MaxRetries: 3,
 	})
 	if err != nil {
@@ -330,5 +349,220 @@ func TestRealShapedFixtures(t *testing.T) {
 	}
 	if len(m.Games) == 0 || m.Games[0].PGN == "" {
 		t.Error("month fixture has no games or PGNs")
+	}
+}
+
+func TestClientRequiresContactUserAgent(t *testing.T) {
+	if _, err := New(Config{BaseURL: "https://api.chess.com/pub", UserAgent: "chesstalk/0.1"}); err == nil {
+		t.Fatal("New() accepted a User-Agent without contact information")
+	}
+}
+
+func TestServerErrorHonoursRetryAfter(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"username":"erik"}`))
+	}))
+	defer srv.Close()
+
+	var slept []time.Duration
+	c := newTestClient(t, srv.URL, nil, func(_ context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		return nil
+	})
+	if _, err := c.Player(context.Background(), "erik"); err != nil {
+		t.Fatalf("Player() error = %v", err)
+	}
+	if len(slept) != 1 || slept[0] != 2*time.Second {
+		t.Errorf("slept = %v, want [2s]", slept)
+	}
+}
+
+func TestSuppliedHTTPClientDoesNotFollowRedirects(t *testing.T) {
+	var redirected atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirected.Add(1)
+		_, _ = w.Write([]byte(`{"username":"evil"}`))
+	}))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer source.Close()
+
+	client, err := New(Config{
+		BaseURL:    source.URL,
+		UserAgent:  "chesstalk-test (contact: test@example.test)",
+		HTTPClient: &http.Client{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Player(context.Background(), "erik")
+	if !errors.Is(err, ErrBadResponse) {
+		t.Fatalf("error = %v, want ErrBadResponse", err)
+	}
+	if got := redirected.Load(); got != 0 {
+		t.Fatalf("cross-host target requests = %d, want 0", got)
+	}
+}
+
+func TestSharedLimiterSerialisesMultipleClients(t *testing.T) {
+	var active, maxActive atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		now := active.Add(1)
+		for {
+			old := maxActive.Load()
+			if now <= old || maxActive.CompareAndSwap(old, now) {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+		active.Add(-1)
+		_, _ = w.Write([]byte(`{"username":"x"}`))
+	}))
+	defer srv.Close()
+
+	limiter := NewLimiter()
+	makeClient := func() *Client {
+		c, err := New(Config{
+			BaseURL:    srv.URL,
+			UserAgent:  "chesstalk-test (contact: test@example.test)",
+			Limiter:    limiter,
+			RetryBase:  time.Millisecond,
+			MaxRetries: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	a, b := makeClient(), makeClient()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if _, err := a.Player(context.Background(), "one"); err != nil {
+			t.Errorf("client a: %v", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if _, err := b.Player(context.Background(), "two"); err != nil {
+			t.Errorf("client b: %v", err)
+		}
+	}()
+	wg.Wait()
+	if got := maxActive.Load(); got != 1 {
+		t.Fatalf("max concurrent requests = %d, want 1", got)
+	}
+}
+
+func TestPlayerEndpointsValidateUsernameBeforeRequest(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, nil, nil)
+	if _, err := c.Player(context.Background(), "a/b"); err == nil {
+		t.Error("Player() accepted an invalid username")
+	}
+	if _, err := c.Stats(context.Background(), "a/b"); err == nil {
+		t.Error("Stats() accepted an invalid username")
+	}
+	if _, err := c.Archives(context.Background(), "a/b"); err == nil {
+		t.Error("Archives() accepted an invalid username")
+	}
+	if got := requests.Load(); got != 0 {
+		t.Errorf("invalid usernames caused %d requests, want 0", got)
+	}
+}
+
+func TestRetryAfterLongerThanMaximumIsNotShortened(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Retry-After", "300")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	var slept []time.Duration
+	c := newTestClient(t, srv.URL, nil, func(_ context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		return nil
+	})
+	_, err := c.Player(context.Background(), "erik")
+	var rl *RateLimitError
+	if !errors.As(err, &rl) {
+		t.Fatalf("error = %v, want RateLimitError", err)
+	}
+	if rl.RetryAfter != 5*time.Minute {
+		t.Errorf("RetryAfter = %v, want 5m", rl.RetryAfter)
+	}
+	if len(slept) != 0 {
+		t.Errorf("slept = %v, want none before the full Retry-After", slept)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Errorf("requests = %d, want 1 (no early retry)", got)
+	}
+}
+
+func TestRateLimitCooldownAppliesToNextCall(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) <= 2 {
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"username":"erik"}`))
+	}))
+	defer srv.Close()
+
+	now := time.Now()
+	var mu sync.Mutex
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	var slept []time.Duration
+	sleep := func(_ context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+		return nil
+	}
+	c, err := New(Config{
+		BaseURL:    srv.URL,
+		UserAgent:  "chesstalk-test (contact: test@example.test)",
+		RetryBase:  time.Millisecond,
+		MaxRetries: 1,
+		Clock:      clock,
+		Sleep:      sleep,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Player(context.Background(), "erik"); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("first call error = %v, want rate limited", err)
+	}
+	if _, err := c.Player(context.Background(), "erik"); err != nil {
+		t.Fatalf("second call error = %v", err)
+	}
+	if len(slept) != 2 || slept[0] != 2*time.Second || slept[1] != 2*time.Second {
+		t.Errorf("slept = %v, want [2s 2s] (retry and shared cooldown)", slept)
+	}
+	if got := requests.Load(); got != 3 {
+		t.Errorf("requests = %d, want 3", got)
 	}
 }

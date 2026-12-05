@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/contact"
 )
 
 const (
@@ -156,18 +158,10 @@ func (c Config) Validate() error {
 }
 
 func validateUserAgent(ua string) error {
-	if ua == "" {
-		return errors.New("CHESSCOM_USER_AGENT is required and must include contact information")
+	if err := contact.ValidateUserAgent(ua); err != nil {
+		return err
 	}
 	low := strings.ToLower(ua)
-	if !strings.Contains(low, "contact") {
-		return errors.New("CHESSCOM_USER_AGENT must include contact information, e.g. 'chesstalk/0.1 (contact: you@example.com)'")
-	}
-	contact := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(low, "contact"), ")"))
-	contact = strings.TrimSpace(strings.TrimPrefix(contact, ":"))
-	if !strings.Contains(contact, "@") && !strings.Contains(contact, "http://") && !strings.Contains(contact, "https://") {
-		return errors.New("CHESSCOM_USER_AGENT must include a real contact email or URL, not just the word 'contact'")
-	}
 	for _, placeholder := range []string{DefaultUserAgentContact, "your-email@example.com", "you@example.com", "example.com>"} {
 		if strings.Contains(low, strings.ToLower(placeholder)) {
 			return fmt.Errorf("CHESSCOM_USER_AGENT still contains placeholder %q; set a real contact", placeholder)
