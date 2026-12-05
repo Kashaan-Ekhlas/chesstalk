@@ -1,0 +1,70 @@
+package config
+
+import (
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+)
+
+func setValidEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db?sslmode=disable")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("CHESSCOM_USER_AGENT", "chesstalk/0.1 (contact: dev@real-domain.test)")
+	t.Setenv("CORS_ORIGINS", "http://localhost:3000, https://example.test")
+}
+
+func TestLoadDefaults(t *testing.T) {
+	setValidEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Addr != ":8080" {
+		t.Errorf("Addr = %q, want :8080", cfg.Addr)
+	}
+	if cfg.AnalysisWindowMonths != 12 || cfg.AnalysisMaxGames != 3000 {
+		t.Errorf("window defaults = %d/%d", cfg.AnalysisWindowMonths, cfg.AnalysisMaxGames)
+	}
+	if cfg.LogLvl != slog.LevelInfo {
+		t.Errorf("LogLvl = %v, want info", cfg.LogLvl)
+	}
+	if got := len(cfg.CORSOrigins); got != 2 {
+		t.Errorf("CORS origins = %d, want 2", got)
+	}
+}
+
+func TestLoadRejectsPlaceholderUserAgent(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("CHESSCOM_USER_AGENT", "chesstalk/0.1 (contact: your-email@example.com)")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "placeholder") {
+		t.Fatalf("Load() error = %v, want placeholder error", err)
+	}
+}
+
+func TestLoadRejectsMissingContact(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("CHESSCOM_USER_AGENT", "chesstalk/0.1")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "contact") {
+		t.Fatalf("Load() error = %v, want contact error", err)
+	}
+}
+
+func TestLoadRejectsBadWindow(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("ANALYSIS_WINDOW_MONTHS", "99")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "ANALYSIS_WINDOW_MONTHS") {
+		t.Fatalf("Load() error = %v, want window error", err)
+	}
+}
+
+func TestDurationFallback(t *testing.T) {
+	t.Setenv("X_DURATION", "not-a-duration")
+	if got := durationEnv("X_DURATION", 3*time.Second); got != 3*time.Second {
+		t.Errorf("durationEnv fallback = %v", got)
+	}
+}
