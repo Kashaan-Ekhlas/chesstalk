@@ -42,8 +42,19 @@ func DefaultScorer() (*Scorer, error) {
 	return NewScorer(cfg)
 }
 
-// Config returns the immutable scoring config.
-func (s *Scorer) Config() ScorerConfig { return s.cfg }
+// Config returns a deep copy of the scoring config, so callers cannot mutate
+// the engine's rules.
+func (s *Scorer) Config() ScorerConfig {
+	cfg := s.cfg
+	cfg.Tiers = append([]TierConfig(nil), cfg.Tiers...)
+	cfg.Insights = append([]InsightRuleConfig(nil), cfg.Insights...)
+	cfg.Axes = make([]AxisConfig, len(s.cfg.Axes))
+	for i, axis := range s.cfg.Axes {
+		cfg.Axes[i] = axis
+		cfg.Axes[i].Components = append([]ComponentConfig(nil), axis.Components...)
+	}
+	return cfg
+}
 
 // Analyze computes the complete deterministic analysis. It never performs I/O,
 // reads the clock or mutates its input.

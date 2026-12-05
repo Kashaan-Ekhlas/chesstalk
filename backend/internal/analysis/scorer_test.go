@@ -61,6 +61,8 @@ func TestLoadScoringConfigRejectsInvalid(t *testing.T) {
 		"bad shrinkage":         func(c *ScorerConfig) { c.Shrinkage.Prior = 2 },
 		"bad confidence":        func(c *ScorerConfig) { c.Confidence.HighAt = 10 },
 		"bad rating":            func(c *ScorerConfig) { c.Rating.Max = c.Rating.Min },
+		"bad rating min":        func(c *ScorerConfig) { c.Rating.Min = -1 },
+		"first tier not zero":   func(c *ScorerConfig) { c.Tiers[0].Min = 5 },
 		"bad ovr":               func(c *ScorerConfig) { c.OVR.RatingWeight = 0; c.OVR.AxesWeight = 0 },
 		"bad conversion":        func(c *ScorerConfig) { c.Conversion.BlownWinRate.Hi = 0 },
 		"bad facts":             func(c *ScorerConfig) { c.Facts.EarlyPlies = 0 },
@@ -751,6 +753,12 @@ func TestScorerConstruction(t *testing.T) {
 	}
 	if scorer.Config().Version != ScoringVersion {
 		t.Errorf("Config().Version = %d, want %d", scorer.Config().Version, ScoringVersion)
+	}
+	cfg := scorer.Config()
+	cfg.Axes[0].Components[0].Weight = 99
+	cfg.Tiers[0].Name = "mutated"
+	if scorer.Config().Axes[0].Components[0].Weight == 99 || scorer.Config().Tiers[0].Name == "mutated" {
+		t.Error("Config() exposed mutable storage")
 	}
 }
 

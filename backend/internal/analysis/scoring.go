@@ -157,8 +157,8 @@ func (c ScorerConfig) Validate() error {
 	if c.ProvisionalBelow < 0 {
 		return fmt.Errorf("provisional_below must be >= 0")
 	}
-	if c.Rating.Max <= c.Rating.Min {
-		return fmt.Errorf("rating max must exceed min")
+	if c.Rating.Min < 0 || c.Rating.Max <= c.Rating.Min {
+		return fmt.Errorf("invalid rating bounds")
 	}
 	if c.OVR.RatingWeight < 0 || c.OVR.AxesWeight < 0 || c.OVR.RatingWeight+c.OVR.AxesWeight <= 0 {
 		return fmt.Errorf("invalid OVR weights")
@@ -199,6 +199,9 @@ func (c ScorerConfig) Validate() error {
 	}
 	if len(c.Tiers) == 0 {
 		return fmt.Errorf("at least one tier is required")
+	}
+	if c.Tiers[0].Min != 0 {
+		return fmt.Errorf("the first tier must start at 0")
 	}
 	for i := range c.Tiers {
 		if c.Tiers[i].Name == "" || c.Tiers[i].Min < 0 || c.Tiers[i].Min > 99 {
