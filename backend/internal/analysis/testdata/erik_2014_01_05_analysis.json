@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "scoring_version": 1,
+  "player": {
+    "username": "erik",
+    "display_username": "Erik",
+    "player_id": 1,
+    "title": null,
+    "avatar_url": null,
+    "country_code": null,
+    "status": "premium",
+    "profile_url": "https://www.chess.com/member/erik",
+    "joined_at": ""
+  },
+  "window": {
+    "time_class": "blitz",
+    "from": "2014-01-05",
+    "to": "2014-01-05",
+    "games_analyzed": 1,
+    "months_covered": 1,
+    "games_by_time_class": {
+      "blitz": 1
+    }
+  },
+  "as_of": "2026-12-05T00:00:00Z",
+  "data_through": "2014-01-05T21:45:49Z",
+  "confidence": {
+    "level": "low",
+    "games": 1
+  },
+  "card": {
+    "ovr": 53,
+    "atk": 0,
+    "def": 0,
+    "mnt": 0,
+    "archetype": "pawn",
+    "secondary_archetype": "",
+    "provisional": true,
+    "tier": "walnut",
+    "strength": {
+      "key": "not_enough_data",
+      "label": "Not enough data",
+      "evidence": {}
+    },
+    "weakness": {
+      "key": "not_enough_data",
+      "label": "Not enough data",
+      "evidence": {}
+    }
+  },
+  "radar": [
+    {
+      "axis": "attack",
+      "value": 0,
+      "available": false,
+      "n": 0
+    },
+    {
+      "axis": "defence",
+      "value": 0,
+      "available": false,
+      "n": 0
+    },
+    {
+      "axis": "opening",
+      "value": 0,
+      "available": false,
+      "n": 0
+    },
+    {
+      "axis": "endgame",
+      "value": 0,
+      "available": false,
+      "n": 0
+    },
+    {
+      "axis": "time_management",
+      "value": 0,
+      "available": false,
+      "n": 0
+    },
+    {
+      "axis": "resilience",
+      "value": 0,
+      "available": false,
+      "n": 0
+    }
+  ],
+  "metrics": {
+    "aggression_index": {
+      "value": 3,
+      "n": 1
+    },
+    "blown_win_rate": {
+      "value": 0,
+      "n": 1
+    },
+    "comeback_rate": {
+      "value": 1,
+      "n": 1
+    },
+    "draw_rate": {
+      "value": 0,
+      "n": 1
+    },
+    "early_collapse_rate": {
+      "value": 0,
+      "n": 1
+    },
+    "early_parity_rate": {
+      "value": 1,
+      "n": 1
+    },
+    "loss_rate": {
+      "value": 0,
+      "n": 1
+    },
+    "mate_win_share": {
+      "value": 0,
+      "n": 1
+    },
+    "opening_breadth": {
+      "value": 0,
+      "n": 1
+    },
+    "opening_concentration": {
+      "value": 1,
+      "n": 1
+    },
+    "opposite_castling_rate": {
+      "value": 0,
+      "n": 1
+    },
+    "performance_rating": {
+      "value": 2252.3,
+      "n": 1
+    },
+    "quick_win_share": {
+      "value": 1,
+      "n": 1
+    },
+    "save_rate": {
+      "value": 1,
+      "n": 1
+    },
+    "score": {
+      "value": 1,
+      "n": 1
+    },
+    "score_black": {
+      "value": 1,
+      "n": 1
+    },
+    "score_most_played_openings": {
+      "value": 1,
+      "n": 1
+    },
+    "time_trouble_rate": {
+      "value": 0,
+      "n": 1
+    },
+    "timeout_loss_rate": {
+      "value": 0,
+      "n": 1
+    },
+    "win_rate": {
+      "value": 1,
+      "n": 1
+    }
+  },
+  "ratings": {
+    "current": 1691,
+    "peak": 2600
+  },
+  "insights": null
+}

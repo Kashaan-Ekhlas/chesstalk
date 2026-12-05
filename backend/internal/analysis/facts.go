@@ -13,31 +13,35 @@ import (
 // values fall back to the documented defaults.
 type FactConfig struct {
 	// EarlyPlies is the number of opening plies inspected for captures and
-	// checks (default 30). Only the analysed player's moves are counted.
-	EarlyPlies int
+	// checks. Only the analysed player's moves are counted.
+	EarlyPlies int `json:"early_plies"`
 	// SwingThreshold is the material swing that makes a comeback or a blown
-	// win possible (default 3).
-	SwingThreshold int
+	// win possible.
+	SwingThreshold int `json:"material_swing"`
 	// EndgameNonPawnMaterial is the total non-pawn material, both sides, at or
-	// below which the endgame starts (default 20).
-	EndgameNonPawnMaterial int
+	// below which the endgame starts.
+	EndgameNonPawnMaterial int `json:"endgame_non_pawn_material"`
 	// TimeTroubleRatio is the fraction of the starting clock below which a
-	// player is considered to be in time trouble (default 0.10).
-	TimeTroubleRatio float64
+	// player is considered to be in time trouble.
+	TimeTroubleRatio float64 `json:"time_trouble_ratio"`
 }
 
-// DefaultFactConfig returns the documented extraction thresholds.
-func DefaultFactConfig() FactConfig {
-	return FactConfig{
-		EarlyPlies:             30,
-		SwingThreshold:         3,
-		EndgameNonPawnMaterial: 20,
-		TimeTroubleRatio:       0.10,
+// embeddedFactConfig is the versioned extraction configuration loaded from the
+// same embedded scoring.json as every other threshold.
+var embeddedFactConfig = func() FactConfig {
+	cfg, err := DefaultScoringConfig()
+	if err != nil {
+		panic("analysis: embedded scoring configuration is invalid: " + err.Error())
 	}
-}
+	return cfg.Facts
+}()
+
+// DefaultFactConfig returns the extraction thresholds from the embedded
+// configuration. Zero values passed to ExtractFact fall back to these.
+func DefaultFactConfig() FactConfig { return embeddedFactConfig }
 
 func (c FactConfig) withDefaults() FactConfig {
-	d := DefaultFactConfig()
+	d := embeddedFactConfig
 	if c.EarlyPlies <= 0 {
 		c.EarlyPlies = d.EarlyPlies
 	}
@@ -144,12 +148,16 @@ func ExtractFact(meta GameMeta, replay pgn.Replay, cfg FactConfig) (Fact, error)
 		}
 	}
 
+	if len(replay.MaterialAfter) >= 20 {
+		balanceAt20 := ownSign * replay.MaterialAfter[19]
+		fact.BalanceAt20 = &balanceAt20
+	}
 	fact.MaxDeficit = -deficit
 	fact.MaxAdvantage = advantage
 	fact.OppositeCastling = fact.CastledSide != "" && fact.OpponentCastledSide != "" &&
 		fact.CastledSide != fact.OpponentCastledSide
 	fact.WonByMate = meta.Result == Win && replay.Checkmate
-	fact.Comeback = meta.Result != Loss && fact.MaxDeficit >= cfg.SwingThreshold
+	fact.Comeback = meta.Result == Win && fact.MaxDeficit >= cfg.SwingThreshold
 	fact.BlownWin = meta.Result != Win && fact.MaxAdvantage >= cfg.SwingThreshold
 
 	base := ParseTimeControlBase(fact.TimeControl)

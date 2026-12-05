@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "shrinkage": {"k": 8, "prior": 0.5},
+  "confidence": {"low_below": 30, "high_at": 100},
+  "provisional_below": 30,
+  "rating": {"min": 400, "max": 2800},
+  "ovr": {"rating_weight": 0.5, "axes_weight": 0.5},
+  "mnt": {"time_management": 0.35, "resilience": 0.35, "conversion": 0.30},
+  "conversion": {
+    "blown_win_rate": {"weight": 0.5, "lo": 0.0, "hi": 0.30, "higher_better": false, "min_n": 5},
+    "endgame_conversion": {"weight": 0.5, "lo": 0.20, "hi": 0.80, "higher_better": true, "min_n": 5}
+  },
+  "facts": {
+    "early_plies": 30,
+    "material_swing": 3,
+    "endgame_non_pawn_material": 20,
+    "time_trouble_ratio": 0.10
+  },
+  "quick_win_plies": 40,
+  "early_parity": {"plies": 20, "max_abs_balance": 1},
+  "early_collapse_plies": 40,
+  "session_gap_minutes": 30,
+  "archetype": {"queen_min_ovr": 85, "queen_floor": 65, "dominance_margin": 5},
+  "tiers": [
+    {"name": "walnut", "min": 0},
+    {"name": "brass", "min": 55},
+    {"name": "ivory", "min": 70},
+    {"name": "emerald", "min": 85}
+  ],
+  "axes": [
+    {
+      "name": "attack",
+      "components": [
+        {"metric": "score_white", "weight": 0.30, "lo": 0.0, "hi": 1.0, "higher_better": true, "min_n": 10},
+        {"metric": "mate_win_share", "weight": 0.15, "lo": 0.10, "hi": 0.90, "higher_better": true, "min_n": 5},
+        {"metric": "quick_win_share", "weight": 0.20, "lo": 0.05, "hi": 0.60, "higher_better": true, "min_n": 5},
+        {"metric": "aggression_index", "weight": 0.20, "lo": 1.0, "hi": 7.0, "higher_better": true, "min_n": 10},
+        {"metric": "opposite_castling_rate", "weight": 0.15, "lo": 0.0, "hi": 0.50, "higher_better": true, "min_n": 5}
+      ]
+    },
+    {
+      "name": "defence",
+      "components": [
+        {"metric": "score_black", "weight": 0.25, "lo": 0.0, "hi": 1.0, "higher_better": true, "min_n": 10},
+        {"metric": "save_rate", "weight": 0.20, "lo": 0.05, "hi": 0.50, "higher_better": true, "min_n": 5},
+        {"metric": "score_vs_higher", "weight": 0.25, "lo": 0.20, "hi": 0.65, "higher_better": true, "min_n": 10},
+        {"metric": "avg_loss_length", "weight": 0.15, "lo": 15.0, "hi": 100.0, "higher_better": true, "min_n": 5},
+        {"metric": "early_collapse_rate", "weight": 0.15, "lo": 0.02, "hi": 0.35, "higher_better": false, "min_n": 10}
+      ]
+    },
+    {
+      "name": "opening",
+      "components": [
+        {"metric": "score_most_played_openings", "weight": 0.50, "lo": 0.35, "hi": 0.70, "higher_better": true, "min_n": 15},
+        {"metric": "opening_concentration", "weight": 0.20, "lo": 0.10, "hi": 0.50, "higher_better": true, "min_n": 10},
+        {"metric": "early_parity_rate", "weight": 0.30, "lo": 0.40, "hi": 0.90, "higher_better": true, "min_n": 10}
+      ]
+    },
+    {
+      "name": "endgame",
+      "components": [
+        {"metric": "endgame_conversion", "weight": 0.40, "lo": 0.20, "hi": 0.80, "higher_better": true, "min_n": 10},
+        {"metric": "endgame_hold", "weight": 0.30, "lo": 0.40, "hi": 0.95, "higher_better": true, "min_n": 10},
+        {"metric": "endgame_score", "weight": 0.30, "lo": 0.30, "hi": 0.75, "higher_better": true, "min_n": 10}
+      ]
+    },
+    {
+      "name": "time_management",
+      "components": [
+        {"metric": "timeout_loss_rate", "weight": 0.45, "lo": 0.0, "hi": 0.15, "higher_better": false, "min_n": 10},
+        {"metric": "time_trouble_rate", "weight": 0.55, "lo": 0.0, "hi": 0.40, "higher_better": false, "min_n": 5}
+      ]
+    },
+    {
+      "name": "resilience",
+      "components": [
+        {"metric": "comeback_rate", "weight": 0.35, "lo": 0.05, "hi": 0.40, "higher_better": true, "min_n": 5},
+        {"metric": "post_loss_score", "weight": 0.35, "lo": 0.25, "hi": 0.70, "higher_better": true, "min_n": 8},
+        {"metric": "monthly_consistency", "weight": 0.30, "lo": 0.40, "hi": 0.90, "higher_better": true, "min_n": 2}
+      ]
+    }
+  ],
+  "insights": [
+    {"key": "endgame_conversion", "metric": "endgame_conversion", "strength": "Endgame conversion", "weakness": "Endgame conversion", "lo": 0.20, "hi": 0.80, "higher_better": true, "min_n": 10},
+    {"key": "opening_prep", "metric": "score_most_played_openings", "strength": "Opening preparation", "weakness": "Opening preparation", "lo": 0.35, "hi": 0.70, "higher_better": true, "min_n": 15},
+    {"key": "time_management", "metric": "time_trouble_rate", "strength": "Time management", "weakness": "Time pressure", "lo": 0.0, "hi": 0.40, "higher_better": false, "min_n": 10},
+    {"key": "tilt_resistance", "metric": "post_loss_score", "strength": "Tilt resistance", "weakness": "Tilt after losses", "lo": 0.25, "hi": 0.70, "higher_better": true, "min_n": 8},
+    {"key": "black_score", "metric": "score_black", "strength": "Play as Black", "weakness": "Play as Black", "lo": 0.30, "hi": 0.65, "higher_better": true, "min_n": 10},
+    {"key": "sharp_finishing", "metric": "quick_win_share", "strength": "Sharp finishing", "weakness": "Slow finishes", "lo": 0.05, "hi": 0.60, "higher_better": true, "min_n": 8},
+    {"key": "comeback_ability", "metric": "comeback_rate", "strength": "Comeback ability", "weakness": "Comebacks", "lo": 0.05, "hi": 0.40, "higher_better": true, "min_n": 5},
+    {"key": "early_resilience", "metric": "early_collapse_rate", "strength": "Early resilience", "weakness": "Early collapses", "lo": 0.02, "hi": 0.35, "higher_better": false, "min_n": 15},
+    {"key": "defensive_saves", "metric": "save_rate", "strength": "Defensive saves", "weakness": "Saving lost positions", "lo": 0.05, "hi": 0.50, "higher_better": true, "min_n": 8},
+    {"key": "consistency", "metric": "monthly_consistency", "strength": "Consistency", "weakness": "Consistency", "lo": 0.40, "hi": 0.90, "higher_better": true, "min_n": 2},
+    {"key": "aggression", "metric": "aggression_index", "strength": "Aggression", "weakness": "Passivity", "lo": 1.0, "hi": 7.0, "higher_better": true, "min_n": 10},
+    {"key": "mate_finishing", "metric": "mate_win_share", "strength": "Mate finishing", "weakness": "Mate finishing", "lo": 0.10, "hi": 0.90, "higher_better": true, "min_n": 5}
+  ]
+}

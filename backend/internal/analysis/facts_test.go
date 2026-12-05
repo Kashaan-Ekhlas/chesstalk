@@ -36,6 +36,28 @@ const clockFactPGN = `[Event "Test"]
 1. e4 {[%clk 0:04:00]} e5 {[%clk 0:04:30]} 2. Nf3 {[%clk 0:00:20]} Nc6 {[%clk 0:04:00]} *
 `
 
+func TestDefaultFactConfigComesFromScoringJSON(t *testing.T) {
+	cfg, err := DefaultScoringConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := DefaultFactConfig()
+	if got != cfg.Facts {
+		t.Errorf("DefaultFactConfig() = %+v, want %+v", got, cfg.Facts)
+	}
+	if (FactConfig{}).withDefaults() != got {
+		t.Errorf("zero config did not fall back to embedded defaults")
+	}
+	partial := FactConfig{EarlyPlies: 12}
+	filled := partial.withDefaults()
+	if filled.EarlyPlies != 12 {
+		t.Errorf("EarlyPlies = %d, want 12", filled.EarlyPlies)
+	}
+	if filled.SwingThreshold != got.SwingThreshold || filled.EndgameNonPawnMaterial != got.EndgameNonPawnMaterial || filled.TimeTroubleRatio != got.TimeTroubleRatio {
+		t.Errorf("partial config = %+v, want other fields from %+v", filled, got)
+	}
+}
+
 func TestExtractFactMateWin(t *testing.T) {
 	replay, err := pgn.Parse(mateFactPGN)
 	if err != nil {

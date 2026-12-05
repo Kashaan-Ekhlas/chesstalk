@@ -25,5 +25,6 @@
   "comeback": true,
   "blown_win": false,
   "time_control": "300+2",
-  "features_version": 1
+  "balance_at_20": 0,
+  "features_version": 2
 }

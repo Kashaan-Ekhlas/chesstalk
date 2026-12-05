@@ -9,7 +9,7 @@ const (
 	// SchemaVersion versions the PlayerAnalysis JSON contract.
 	SchemaVersion = 1
 	// FeaturesVersion versions fact extraction. Changing it requires refetching.
-	FeaturesVersion = 1
+	FeaturesVersion = 2
 	// ScoringVersion versions weights, bounds and thresholds.
 	ScoringVersion = 1
 )
@@ -65,6 +65,7 @@ type Fact struct {
 	Comeback            bool      `json:"comeback"`
 	BlownWin            bool      `json:"blown_win"`
 	TimeControl         string    `json:"time_control,omitempty"`
+	BalanceAt20         *int      `json:"balance_at_20,omitempty"`
 	FeaturesVersion     int       `json:"features_version"`
 }
 
