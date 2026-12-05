@@ -43,7 +43,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/health", s.health)
 	mux.HandleFunc("POST /api/v1/feedback", s.feedback)
 
-	var h http.Handler = mux
+	h := envelopeRoutingErrors(mux)
 	h = timeoutMiddleware(30*time.Second, h)
 	h = securityHeaders(h)
 	h = cors(s.cfg.CORSOrigins, h)

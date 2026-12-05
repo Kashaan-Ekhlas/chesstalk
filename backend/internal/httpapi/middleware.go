@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,6 +16,52 @@ import (
 type requestIDKey struct{}
 
 // requestID assigns a correlation id and echoes it in the response.
+// envelopeRoutingErrors replaces the standard library's plain-text 404 and
+// 405 responses with the same JSON error envelope used by every handler.
+func envelopeRoutingErrors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(&routingErrorWriter{ResponseWriter: w}, r)
+	})
+}
+
+type routingErrorWriter struct {
+	http.ResponseWriter
+	rewritten bool
+}
+
+func (w *routingErrorWriter) WriteHeader(status int) {
+	if w.rewritten {
+		return
+	}
+	if (status == http.StatusNotFound || status == http.StatusMethodNotAllowed) &&
+		!strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		code, message := "not_found", "The requested resource was not found."
+		if status == http.StatusMethodNotAllowed {
+			code, message = "method_not_allowed", "The requested method is not allowed for this resource."
+		}
+		body, err := json.Marshal(errorEnvelope{Error: errorBody{Code: code, Message: message}})
+		if err == nil {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.ResponseWriter.WriteHeader(status)
+			_, _ = w.ResponseWriter.Write(body)
+			w.rewritten = true
+			return
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *routingErrorWriter) Write(p []byte) (int, error) {
+	if w.rewritten {
+		return len(p), nil
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+// Unwrap lets http.NewResponseController reach the underlying writer for SSE.
+func (w *routingErrorWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("X-Request-ID")

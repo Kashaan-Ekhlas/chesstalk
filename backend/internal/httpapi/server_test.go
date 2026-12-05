@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
@@ -72,5 +73,35 @@ func TestNotFoundEnvelopeForUnknownRoute(t *testing.T) {
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+		t.Fatalf("content type = %q, want JSON", got)
+	}
+	var body errorEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode envelope: %v", err)
+	}
+	if body.Error.Code != "not_found" || body.Error.Message == "" {
+		t.Errorf("error = %+v", body.Error)
+	}
+}
+
+func TestMethodNotAllowedEnvelope(t *testing.T) {
+	s := testServer()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/feedback", http.NoBody)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", rec.Code)
+	}
+	if got := rec.Header().Get("Allow"); got != http.MethodPost {
+		t.Errorf("Allow = %q, want POST", got)
+	}
+	var body errorEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode envelope: %v", err)
+	}
+	if body.Error.Code != "method_not_allowed" {
+		t.Errorf("error code = %q", body.Error.Code)
 	}
 }
