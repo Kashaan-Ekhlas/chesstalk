@@ -1,0 +1,65 @@
+language: "en-US"
+
+reviews:
+  profile: "chill"
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  changed_files_summary: true
+  sequence_diagrams: false
+
+  path_filters:
+    - "!backend/internal/store/db/**"
+    - "!web/package-lock.json"
+    - "!web/.next/**"
+    - "!**/*.sum"
+    - "!**/node_modules/**"
+
+  path_instructions:
+    - path: "backend/internal/**"
+      instructions: >
+        Review as idiomatic Go. Check error wrapping with %w and errors.Is/As,
+        context propagation as the first parameter, goroutine leaks and races,
+        bodies and rows always closed, stdlib-only routing, thin handlers,
+        parameterised SQL, upstream politeness (serial requests, backoff,
+        contact User-Agent, conditional GET), deterministic scoring with no
+        map-iteration order leaking into output, and LLM prompt-injection
+        handling for untrusted Chess.com strings. Flag globals, init side
+        effects, panics outside startup, and interfaces defined by producers.
+    - path: "backend/internal/analysis/**"
+      instructions: >
+        This package must be pure and deterministic: no I/O, no time.Now, no
+        randomness, no maps iterated without sorting. Verify every score and
+        threshold comes from embedded scoring.json and is versioned. Check
+        boundary behaviour for shrinkage, clamping, unavailable axes and
+        archetype tiers.
+    - path: "backend/internal/chesscom/**"
+      instructions: >
+        Verify one in-flight upstream request per process, Retry-After
+        handling, conditional GET, 301/304/404/410 semantics, username
+        validation before URL construction, and that the User-Agent includes
+        contact information.
+    - path: "backend/internal/httpapi/**"
+      instructions: >
+        Check the consistent error envelope, request body limits, strict
+        decoding of our own JSON, CORS allowlist, rate-limit behaviour that
+        fails closed for LLM-cost routes, SSE flushing and cancellation, and
+        that domain errors are mapped to status codes in one place.
+    - path: "backend/internal/store/**"
+      instructions: >
+        Check SQL parameterisation, transactions, index coverage for every
+        query path, and that SQLC-generated code is not edited by hand.
+    - path: "web/**"
+      instructions: >
+        Check TypeScript strictness, accessible names and keyboard operation,
+        radar chart text alternatives, no colour-only meaning, reduced-motion
+        handling, 360px responsiveness, and that design tokens from design.md
+        are used rather than default Tailwind or shadcn colours.
+    - path: "backend/sql/migrations/**"
+      instructions: >
+        Check both up and down migrations, constraints, partial indexes for
+        active jobs, and that destructive changes are safe.
+
+chat:
+  auto_reply: true

@@ -1,0 +1,101 @@
+name: chesstalk
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: chesstalk
+      POSTGRES_PASSWORD: chesstalk
+      POSTGRES_DB: chesstalk
+    ports:
+      - "5544:5432"
+    volumes:
+      - chesstalk-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chesstalk -d chesstalk"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6390:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["/app/api"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      HTTP_ADDR: ":8080"
+      DATABASE_URL: postgres://chesstalk:chesstalk@postgres:5432/chesstalk?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      CHESSCOM_BASE_URL: ${CHESSCOM_BASE_URL:-https://api.chess.com/pub}
+      CHESSCOM_USER_AGENT: ${CHESSCOM_USER_AGENT:?set CHESSCOM_USER_AGENT with contact info in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-2.5-flash}
+      LLM_DAILY_CAP: ${LLM_DAILY_CAP:-100}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      AUTO_MIGRATE: "true"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "8088:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["/app/worker"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgres://chesstalk:chesstalk@postgres:5432/chesstalk?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      CHESSCOM_BASE_URL: ${CHESSCOM_BASE_URL:-https://api.chess.com/pub}
+      CHESSCOM_USER_AGENT: ${CHESSCOM_USER_AGENT:?set CHESSCOM_USER_AGENT with contact info in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-2.5-flash}
+      LLM_DAILY_CAP: ${LLM_DAILY_CAP:-100}
+      AUTO_MIGRATE: "true"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+      API_URL_INTERNAL: http://api:8080
+    ports:
+      - "3080:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  chesstalk-postgres:

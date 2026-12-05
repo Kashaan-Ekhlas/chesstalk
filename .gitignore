@@ -1,0 +1,31 @@
+# Env
+.env
+.env.*
+!.env.example
+
+# Go
+/backend/bin/
+/backend/coverage.out
+/backend/coverage.html
+*.test
+
+# Node / Next.js
+web/node_modules/
+web/.next/
+web/out/
+web/build/
+web/next-env.d.ts
+web/coverage/
+npm-debug.log*
+
+# Local data
+data/
+*.local.db
+tmp/
+reports/*.local.md
+
+# Tooling
+.coderabbit/
+.coderabbit-cache/
+.DS_Store
+*.swp

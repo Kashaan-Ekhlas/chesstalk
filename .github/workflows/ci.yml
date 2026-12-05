@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: chesstalk
+          POSTGRES_PASSWORD: chesstalk
+          POSTGRES_DB: chesstalk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U chesstalk -d chesstalk"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgres://chesstalk:chesstalk@localhost:5432/chesstalk?sslmode=disable
+      REDIS_URL: redis://localhost:6379/0
+      TEST_DATABASE_URL: postgres://chesstalk:chesstalk@localhost:5432/chesstalk?sslmode=disable
+      TEST_REDIS_URL: redis://localhost:6379/0
+      CHESSCOM_USER_AGENT: chesstalk-ci (contact: ci@example.com)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Install tooling
+        run: |
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.27.0
+          go install github.com/pressly/goose/v3/cmd/goose@v3.22.1
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.3
+      - name: gofmt
+        run: |
+          cd backend
+          test -z "$(gofmt -l . | grep -v '^internal/store/db/')"
+      - name: go vet
+        run: cd backend && go vet ./...
+      - name: sqlc drift
+        run: |
+          cd backend
+          sqlc generate
+          git diff --exit-code -- internal/store/db
+      - name: migrations up/down
+        run: |
+          cd backend
+          goose -dir sql/migrations postgres "$DATABASE_URL" up
+          goose -dir sql/migrations postgres "$DATABASE_URL" down
+          goose -dir sql/migrations postgres "$DATABASE_URL" up
+      - name: test with race and integration
+        run: cd backend && go test -race -shuffle=on -tags=integration ./...
+      - name: govulncheck
+        run: cd backend && govulncheck ./...
+      - uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.15.0
+          working-directory: backend
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test -- --run
+      - run: npm run build
+
+  docker:
+    name: Docker builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: false
+          tags: chesstalk-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build web image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./web
+          push: false
+          tags: chesstalk-web:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
