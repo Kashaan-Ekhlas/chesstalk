@@ -36,7 +36,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       TEST_DATABASE_URL: postgres://chesstalk:chesstalk@localhost:5432/chesstalk?sslmode=disable
       TEST_REDIS_URL: redis://localhost:6379/0
-      CHESSCOM_USER_AGENT: chesstalk-ci (contact: ci@example.com)
+      CHESSCOM_USER_AGENT: "chesstalk-ci (contact: ci@example.com)"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

@@ -19,7 +19,7 @@ down: ## Stop the stack (keeps the database volume)
 	docker compose down
 
 build: ## Build api and worker binaries locally
-	cd backend && $(GO) build ./...
+	cd backend && mkdir -p bin && $(GO) build -o bin/api ./cmd/api && $(GO) build -o bin/worker ./cmd/worker && $(GO) build ./...
 
 logs: ## Tail all compose logs
 	docker compose logs -f --tail=100
