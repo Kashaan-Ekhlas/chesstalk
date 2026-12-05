@@ -5,14 +5,14 @@ INSERT INTO game_facts (
     clock_available, time_trouble, min_clock_ratio, captures_30, checks_30,
     castled_side, opponent_castled_side, opposite_castling, max_deficit,
     max_advantage, endgame_reached, endgame_entry_balance, won_by_mate,
-    comeback, blown_win, time_control, features_version, updated_at
+    comeback, blown_win, time_control, balance_at_20, features_version, updated_at
 ) VALUES (
     @player_id, @game_url, @end_time, @time_class, @color, @result, @own_result_code,
     @opp_result_code, @own_rating, @opp_rating, @plies, @eco, @opening, @accuracy,
     @clock_available, @time_trouble, @min_clock_ratio, @captures_30, @checks_30,
     @castled_side, @opponent_castled_side, @opposite_castling, @max_deficit,
     @max_advantage, @endgame_reached, @endgame_entry_balance, @won_by_mate,
-    @comeback, @blown_win, @time_control, @features_version, now()
+    @comeback, @blown_win, @time_control, @balance_at_20, @features_version, now()
 )
 ON CONFLICT (player_id, game_url) DO UPDATE SET
     end_time = EXCLUDED.end_time,
@@ -43,6 +43,7 @@ ON CONFLICT (player_id, game_url) DO UPDATE SET
     comeback = EXCLUDED.comeback,
     blown_win = EXCLUDED.blown_win,
     time_control = EXCLUDED.time_control,
+    balance_at_20 = EXCLUDED.balance_at_20,
     features_version = EXCLUDED.features_version,
     updated_at = now();
 

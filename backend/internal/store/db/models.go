@@ -66,6 +66,7 @@ type GameFact struct {
 	FeaturesVersion     int32     `json:"features_version"`
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
+	BalanceAt20         *int32    `json:"balance_at_20"`
 }
 
 type Job struct {

@@ -44,6 +44,7 @@ func (s *Store) UpsertFacts(ctx context.Context, playerID int64, facts []analysi
 			Comeback:            f.Comeback,
 			BlownWin:            f.BlownWin,
 			TimeControl:         nullableString(f.TimeControl),
+			BalanceAt20:         intPtr32(f.BalanceAt20),
 			FeaturesVersion:     safeInt32(f.FeaturesVersion),
 		})
 		if err != nil {
@@ -124,6 +125,7 @@ func toFacts(rows []db.GameFact) []analysis.Fact {
 			Comeback:            r.Comeback,
 			BlownWin:            r.BlownWin,
 			TimeControl:         derefString(r.TimeControl),
+			BalanceAt20:         int32Ptr(r.BalanceAt20),
 			FeaturesVersion:     int(r.FeaturesVersion),
 		})
 	}

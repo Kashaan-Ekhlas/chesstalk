@@ -22,7 +22,7 @@ func (q *Queries) CountGameFactsByPlayer(ctx context.Context, playerID int64) (i
 }
 
 const listGameFactsByPlayer = `-- name: ListGameFactsByPlayer :many
-SELECT id, player_id, game_url, end_time, time_class, color, result, own_result_code, opp_result_code, own_rating, opp_rating, plies, eco, opening, accuracy, clock_available, time_trouble, min_clock_ratio, captures_30, checks_30, castled_side, opponent_castled_side, opposite_castling, max_deficit, max_advantage, endgame_reached, endgame_entry_balance, won_by_mate, comeback, blown_win, time_control, features_version, created_at, updated_at FROM game_facts
+SELECT id, player_id, game_url, end_time, time_class, color, result, own_result_code, opp_result_code, own_rating, opp_rating, plies, eco, opening, accuracy, clock_available, time_trouble, min_clock_ratio, captures_30, checks_30, castled_side, opponent_castled_side, opposite_castling, max_deficit, max_advantage, endgame_reached, endgame_entry_balance, won_by_mate, comeback, blown_win, time_control, features_version, created_at, updated_at, balance_at_20 FROM game_facts
 WHERE player_id = $1
 ORDER BY end_time DESC, id DESC
 `
@@ -71,6 +71,7 @@ func (q *Queries) ListGameFactsByPlayer(ctx context.Context, playerID int64) ([]
 			&i.FeaturesVersion,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.BalanceAt20,
 		); err != nil {
 			return nil, err
 		}
@@ -83,7 +84,7 @@ func (q *Queries) ListGameFactsByPlayer(ctx context.Context, playerID int64) ([]
 }
 
 const listGameFactsByPlayerAndClass = `-- name: ListGameFactsByPlayerAndClass :many
-SELECT id, player_id, game_url, end_time, time_class, color, result, own_result_code, opp_result_code, own_rating, opp_rating, plies, eco, opening, accuracy, clock_available, time_trouble, min_clock_ratio, captures_30, checks_30, castled_side, opponent_castled_side, opposite_castling, max_deficit, max_advantage, endgame_reached, endgame_entry_balance, won_by_mate, comeback, blown_win, time_control, features_version, created_at, updated_at FROM game_facts
+SELECT id, player_id, game_url, end_time, time_class, color, result, own_result_code, opp_result_code, own_rating, opp_rating, plies, eco, opening, accuracy, clock_available, time_trouble, min_clock_ratio, captures_30, checks_30, castled_side, opponent_castled_side, opposite_castling, max_deficit, max_advantage, endgame_reached, endgame_entry_balance, won_by_mate, comeback, blown_win, time_control, features_version, created_at, updated_at, balance_at_20 FROM game_facts
 WHERE player_id = $1 AND time_class = $2
 ORDER BY end_time DESC, id DESC
 `
@@ -137,6 +138,7 @@ func (q *Queries) ListGameFactsByPlayerAndClass(ctx context.Context, arg ListGam
 			&i.FeaturesVersion,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.BalanceAt20,
 		); err != nil {
 			return nil, err
 		}
@@ -179,14 +181,14 @@ INSERT INTO game_facts (
     clock_available, time_trouble, min_clock_ratio, captures_30, checks_30,
     castled_side, opponent_castled_side, opposite_castling, max_deficit,
     max_advantage, endgame_reached, endgame_entry_balance, won_by_mate,
-    comeback, blown_win, time_control, features_version, updated_at
+    comeback, blown_win, time_control, balance_at_20, features_version, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13, $14,
     $15, $16, $17, $18, $19,
     $20, $21, $22, $23,
     $24, $25, $26, $27,
-    $28, $29, $30, $31, now()
+    $28, $29, $30, $31, $32, now()
 )
 ON CONFLICT (player_id, game_url) DO UPDATE SET
     end_time = EXCLUDED.end_time,
@@ -217,6 +219,7 @@ ON CONFLICT (player_id, game_url) DO UPDATE SET
     comeback = EXCLUDED.comeback,
     blown_win = EXCLUDED.blown_win,
     time_control = EXCLUDED.time_control,
+    balance_at_20 = EXCLUDED.balance_at_20,
     features_version = EXCLUDED.features_version,
     updated_at = now()
 `
@@ -252,6 +255,7 @@ type UpsertGameFactParams struct {
 	Comeback            bool      `json:"comeback"`
 	BlownWin            bool      `json:"blown_win"`
 	TimeControl         *string   `json:"time_control"`
+	BalanceAt20         *int32    `json:"balance_at_20"`
 	FeaturesVersion     int32     `json:"features_version"`
 }
 
@@ -287,6 +291,7 @@ func (q *Queries) UpsertGameFact(ctx context.Context, arg UpsertGameFactParams) 
 		arg.Comeback,
 		arg.BlownWin,
 		arg.TimeControl,
+		arg.BalanceAt20,
 		arg.FeaturesVersion,
 	)
 	return err
