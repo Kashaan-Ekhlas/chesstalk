@@ -36,6 +36,7 @@ type Move struct {
 type Replay struct {
 	Tags             map[string]string
 	Moves            []Move
+	StartingMaterial int
 	MaterialAfter    []int
 	QueensOffAfter   []bool
 	NonPawnAfter     []int
