@@ -9,10 +9,12 @@ Chess.com player from the official Published-Data API and renders a collectible 
 a six-axis radar, deterministic strengths/weaknesses, an archetype, AI insights (with a
 deterministic fallback) and a streaming "Ask the Coach" chat.
 
-Current state: Phase 0 complete. The repository scaffold builds and runs: Go API with
-stdlib router and middleware, Postgres migrations (goose, embedded), SQLC-generated store,
-Redis/Postgres Compose services, API/worker/web containers, CI, lint and Makefile. A minimal
-Next.js shell renders at the web port. Phase 1 (PubAPI client) is next.
+Current state: Phases 0-2 complete. The repository builds and runs: Go API with stdlib router
+and middleware, Postgres migrations (goose, embedded), SQLC-generated store, Redis/Postgres
+Compose services, API/worker/web containers, CI, lint and Makefile. The PubAPI client is polite
+and live-tested; PGN replay and deterministic per-game fact extraction are implemented with
+golden, fuzz and benchmark coverage. A minimal Next.js shell renders at the web port. Phase 3
+(analysis engine) is next.
 
 ## Architecture
 
@@ -62,10 +64,19 @@ Request flow (analyse):
   default shadcn theme ships.
 - **2026-12-05 — Go 1.26 toolchain.** The maintained `corentings/chess/v2` and current pgx/goose
   require Go 1.26; the host has Go 1.22 but `GOTOOLCHAIN=auto` and the Docker builder use 1.26.
-- **2026-12-05 — `corentings/chess/v2` for SAN replay (license MIT; evaluated in Phase 2).**
-  Maintained fork with legal-move generation needed for material/castling/mate features.
-  Wrapped behind `internal/pgn` so it can be replaced. Clock comments are parsed by our own
-  tolerant PGN scanner because they are comments, not library state.
+- **2026-12-05 — `corentings/chess/v2` for SAN replay (MIT, v2.6.1).** Evaluated in Phase 2:
+  maintained, legal-move generation, FEN support and per-move commands; wrapped behind
+  `internal/pgn` so it can be replaced. It supplies move legality and positions; we derive
+  captures, checks, castling, material and clock ratios ourselves. Clock comments are parsed by
+  our own tolerant parser because missing or unusual clocks are normal.
+- **2026-12-05 — PubAPI client owns its serial limiter and conditional-GET loop.** The cache is a
+  small `chesscom.Cache` interface; Postgres implements it through `internal/cache.Upstream` and
+  tests use `chesscom.MemoryCache`. Redirects are restricted to the configured PubAPI host to
+  avoid SSRF from response data. `chesscom.Limiter` can be shared by every client in a process.
+- **2026-12-05 — Fact extraction lives in pure `internal/analysis`.** `ExtractFact` consumes only
+  `GameMeta` plus a neutral `pgn.Replay`; the job layer will map PubAPI games to that input. The
+  early-window capture/check counts cover only the analysed player's moves inside the first 30
+  plies, so they measure that player's aggression rather than the opponent's.
 
 ## Upstream API Notes
 
@@ -86,7 +97,13 @@ Behaviours to test/handle (from prompt + observed fixtures):
 - Conditional GET uses stored `ETag`/`Last-Modified`; `304` reuses stored body.
 - Month URLs are always built with `url.PathEscape` and validated usernames.
 
-Fixtures live in `backend/testdata/` (real-shaped, captured from the documented API).
+Fixtures live in `backend/testdata/` (real-shaped, captured from the documented API):
+`player_erik.json`, `stats_erik.json`, `archives_erik.json`, `month_erik_2014_01.json`
+(14 games, 8 PGNs with clock comments).
+
+Live probe 2026-12-05: `erik` has 234 monthly archives (2007-07 .. 2026-12); bullet 1709,
+blitz 1912, rapid 1904, daily 1497 at probe time. The newest month contained one daily
+Chess960 game, confirming rules/time-class filtering is necessary.
 
 ## Data Model Notes
 
@@ -131,8 +148,13 @@ Calibration results and exact bounds are filled in Phase 4 and recorded here.
 
 - [x] Phase 0 — Foundations. Gate: Compose stack healthy (`/readyz` reports postgres up, web 200);
   unit tests, race detector and golangci-lint clean; local API migration applied. Tag pending review.
-- [ ] Phase 1 — PubAPI client
-- [ ] Phase 2 — PGN and facts
+- [x] Phase 1 — PubAPI client. Gate: unit tests green (serial, conditional GET, 429/Retry-After,
+  301/404/410, malformed JSON, cancellation), live probe of `erik` succeeded (234 archives; current
+  ratings captured), lint clean. CodeRabbit round 2 fixed 12 findings. Tagged after fixes.
+- [x] Phase 2 — PGN and facts. Gate: 14-game real fixture parses (8 PGNs with clocks); golden fact
+  for game 691695821; fuzz tests for PGN and clock parsing; `go test -race` and lint clean.
+  Benchmarks (this machine): `BenchmarkParseFixture` 2.25 ms/op, 780 KB/op, 4374 allocs/op;
+  `BenchmarkExtractFact` 344 ns/op, 8 B/op, 1 alloc/op. CodeRabbit review in progress.
 - [ ] Phase 3 — Analysis engine
 - [ ] Phase 4 — Persistence, jobs, worker, calibration
 - [ ] Phase 5 — Redis, refresh, compare
@@ -144,6 +166,23 @@ Calibration results and exact bounds are filled in Phase 4 and recorded here.
 Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
+
+### 2026-12-05 — Phase 1 CodeRabbit round 2 (base 124d520, 12 findings)
+
+All accepted and fixed; no disagreements or deferrals.
+
+- **Major:** CI User-Agent was an unquoted YAML scalar containing `contact: ` (workflow could not
+  load) -> quoted. Supplied `http.Client` values were not forced to return redirects before
+  `Do` could follow them -> cloned with `CheckRedirect = ErrUseLastResponse`. A 429 cooldown was
+  not shared, so another caller could send immediately -> shared not-before deadline checked
+  before every attempt.
+- **Minor:** `make build` now writes `bin/api` and `bin/worker`; User-Agent contact validation is
+  shared by config and the client; 503 honours `Retry-After`; multiple clients share an injected
+  `Limiter`; all player endpoints validate usernames before URL construction; `Retry-After` is
+  never shortened (longer than `MaxRetryAfter` stops retrying and returns the full delay);
+  routing 404/405 responses use the JSON envelope; contact values must parse as an email or a URL
+  with a host; the error-envelope test now decodes the body.
+- **Trivial:** staticcheck type declaration and test cleanup.
 
 ### 2026-12-05 — Phase 0 CodeRabbit round 1 (base 124d520, 16 findings)
 
@@ -211,7 +250,9 @@ Never put real secrets in this file.
 
 ## Known Issues / Tech Debt
 
-- Phase 0 only at time of writing.
+- Phases 0-2 only at time of writing; scoring, jobs, AI and the real UI are still ahead.
+- `web/tsconfig.tsbuildinfo` was generated during early builds and is currently tracked; remove
+  it from the index and ignore generated TS build info in the frontend phase.
 
 ## Open Questions
 
@@ -231,6 +272,21 @@ Never put real secrets in this file.
   images, Next.js shell with bundled OFL fonts and the wooden-board design tokens, Makefile,
   golangci config, CodeRabbit config, GitHub Actions, README. Why: a tested, runnable base so
   later phases only add domain code.
+- **2026-12-05 — Phase 2 PGN and facts.** Selected `corentings/chess/v2` (MIT) after checking
+  replay, FEN, command comments and real Chess.com PGNs. Added `pgn.Parse` with per-move
+  captures/checks/castling/mate, material snapshots, queen/non-pawn endgame markers and tolerant
+  `[%clk]` parsing; added `analysis.ExtractFact` for the compact fact contract, a real-game golden,
+  fuzz targets and benchmarks. Why: facts are the only per-game data kept, so they must be
+  correct, deterministic and cheap to recompute into scores.
+- **2026-12-05 — Phase 1 review fixes.** Shared contact validation; shared process limiter;
+  Retry-After honoured on 429 and 503, never shortened, and held as a client cooldown; supplied
+  HTTP clients forced not to follow redirects; usernames validated before every player endpoint;
+  JSON error envelopes for routing 404/405; CI User-Agent quoted; `make build` writes binaries.
+- **2026-12-05 — Phase 1 PubAPI client.** Added typed lenient models, serial size-1 limiter,
+  conditional GET with ETag/Last-Modified, 301-once same-host redirects, 404/410/429 semantics,
+  Retry-After and exponential backoff with jitter, context cancellation, username validation and
+  PathEscape, discovery helpers, Postgres cache adapter, `cmd/probe`, real-shaped fixtures and
+  httptest coverage. Why: every downstream number depends on polite, correct ingestion.
 - **2026-12-05 — Phase 0 review fixes.** Addressed all 16 CodeRabbit findings (Next.js advisory,
   Docker architecture, per-player game uniqueness, nested transactions, job ownership, loopback
   ports, build-time web proxy, SQLC drift, context/UA validation, rune limits). Why: close the
