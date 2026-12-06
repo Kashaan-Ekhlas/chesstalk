@@ -174,7 +174,13 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 		GamesTotal: len(primaryGames), Message: "extracting facts",
 	})
 
-	facts, err := p.extractFacts(ctx, canonical, primaryGames, report)
+	facts, err := p.extractFacts(ctx, canonical, primaryGames, func(update Progress) {
+		// Keep month counters visible while facts are extracted so progress does
+		// not appear to fall back to zero between phases.
+		update.MonthsDone = months
+		update.MonthsTotal = months
+		report(update)
+	})
 	if err != nil {
 		return AnalyzeResult{}, err
 	}
