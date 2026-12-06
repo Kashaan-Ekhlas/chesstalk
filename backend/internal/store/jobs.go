@@ -66,7 +66,7 @@ func (s *Store) EnqueueJob(ctx context.Context, in EnqueueInput) (Job, error) {
 	if err != nil {
 		return Job{}, fmt.Errorf("enqueue job: %w", err)
 	}
-	return toJob(db.Job(row)), nil
+	return toJob(row), nil
 }
 
 // ClaimJob atomically claims one runnable job. The bool is false when the
