@@ -1,0 +1,310 @@
+openapi: 3.1.0
+info:
+  title: Chess Profile Analyzer API
+  version: "0.1.0"
+  description: >
+    Deterministic analysis of a public Chess.com player. Every number in an
+    analysis is computed by the Go scoring engine from the Chess.com Published
+    Data API. Scores are heuristics for insight and fun, not engine-grade
+    evaluations.
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      summary: Liveness and readiness summary
+      operationId: health
+      responses:
+        "200":
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /players/{username}/analyze:
+    post:
+      summary: Return a current analysis or enqueue one
+      operationId: analyzePlayer
+      parameters:
+        - $ref: "#/components/parameters/Username"
+      responses:
+        "200":
+          description: A current analysis already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlayerAnalysis"
+        "202":
+          description: Analysis accepted and queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /players/{username}/analysis:
+    get:
+      summary: Get the latest stored analysis
+      operationId: getLatestAnalysis
+      parameters:
+        - $ref: "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Latest analysis
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlayerAnalysis"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /jobs/{id}:
+    get:
+      summary: Get job status, progress and result
+      operationId: getJob
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: Job state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /feedback:
+    post:
+      summary: Store demo feedback
+      operationId: submitFeedback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+                rating:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+      responses:
+        "201":
+          description: Feedback saved
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+components:
+  parameters:
+    Username:
+      name: username
+      in: path
+      required: true
+      description: Public Chess.com username (case-insensitive).
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{1,50}$"
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+  schemas:
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details: {}
+    Job:
+      type: object
+      additionalProperties: false
+      required: [id, kind, status, attempts, max_attempts, progress, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          examples: [analyze]
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed]
+        attempts:
+          type: integer
+        max_attempts:
+          type: integer
+        progress:
+          type: object
+          additionalProperties: true
+        result:
+          type: object
+          additionalProperties: true
+        error:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Metric:
+      type: object
+      additionalProperties: false
+      required: [value, n]
+      properties:
+        value:
+          type: number
+        n:
+          type: integer
+    RadarAxis:
+      type: object
+      additionalProperties: false
+      required: [axis, value, available, n]
+      properties:
+        axis:
+          type: string
+          enum: [attack, defence, opening, endgame, time_management, resilience]
+        value:
+          type: integer
+          minimum: 0
+          maximum: 99
+        available:
+          type: boolean
+        n:
+          type: integer
+    Insight:
+      type: object
+      additionalProperties: false
+      required: [key, label, evidence]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        evidence:
+          type: object
+          additionalProperties:
+            type: number
+    Card:
+      type: object
+      additionalProperties: false
+      required: [ovr, atk, def, mnt, archetype, tier, strength, weakness]
+      properties:
+        ovr:
+          type: integer
+        atk:
+          type: integer
+        def:
+          type: integer
+        mnt:
+          type: integer
+        archetype:
+          type: string
+        secondary_archetype:
+          type: string
+        provisional:
+          type: boolean
+        tier:
+          type: string
+          enum: [walnut, brass, ivory, emerald]
+        strength:
+          $ref: "#/components/schemas/Insight"
+        weakness:
+          $ref: "#/components/schemas/Insight"
+    PlayerAnalysis:
+      type: object
+      additionalProperties: false
+      required:
+        [schema_version, scoring_version, player, window, as_of, data_through,
+         confidence, card, radar, metrics, ratings]
+      properties:
+        schema_version:
+          type: integer
+        scoring_version:
+          type: integer
+        player:
+          type: object
+          additionalProperties: true
+        window:
+          type: object
+          additionalProperties: true
+        as_of:
+          type: string
+          format: date-time
+        data_through:
+          type: string
+          format: date-time
+        confidence:
+          type: object
+          additionalProperties: false
+          required: [level, games]
+          properties:
+            level:
+              type: string
+              enum: [low, medium, high]
+            games:
+              type: integer
+        card:
+          $ref: "#/components/schemas/Card"
+        radar:
+          type: array
+          items:
+            $ref: "#/components/schemas/RadarAxis"
+        metrics:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/Metric"
+        ratings:
+          type: object
+          additionalProperties: false
+          required: [current, peak]
+          properties:
+            current:
+              type: integer
+            peak:
+              type: integer
+        insights:
+          type: object
+          nullable: true
+          additionalProperties: true

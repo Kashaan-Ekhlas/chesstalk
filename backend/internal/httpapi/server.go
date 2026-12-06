@@ -15,17 +15,28 @@ import (
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
 )
 
+// Store is the persistence subset used by the HTTP handlers. store.Store
+// satisfies it; tests substitute a small fake.
+type Store interface {
+	Ping(ctx context.Context) error
+	InsertFeedback(ctx context.Context, message string, rating *int) (int64, error)
+	GetPlayerByUsername(ctx context.Context, username string) (store.Player, error)
+	LatestAnalysis(ctx context.Context, playerID int64) (store.AnalysisRecord, error)
+	EnqueueJob(ctx context.Context, in store.EnqueueInput) (store.Job, error)
+	GetJob(ctx context.Context, id int64) (store.Job, error)
+}
+
 // Server wires the HTTP transport.
 type Server struct {
 	cfg     config.Config
 	log     *slog.Logger
-	store   *store.Store
+	store   Store
 	clock   func() time.Time
 	handler http.Handler
 }
 
 // New constructs the server and its route table.
-func New(cfg config.Config, log *slog.Logger, st *store.Store) *Server {
+func New(cfg config.Config, log *slog.Logger, st Store) *Server {
 	s := &Server{cfg: cfg, log: log, store: st, clock: time.Now}
 	s.handler = s.routes()
 	return s
@@ -42,6 +53,9 @@ func (s *Server) routes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/health", s.health)
 	mux.HandleFunc("POST /api/v1/feedback", s.feedback)
+	mux.HandleFunc("POST /api/v1/players/{username}/analyze", s.analyze)
+	mux.HandleFunc("GET /api/v1/players/{username}/analysis", s.latestAnalysis)
+	mux.HandleFunc("GET /api/v1/jobs/{id}", s.jobStatus)
 
 	h := envelopeRoutingErrors(mux)
 	h = timeoutMiddleware(30*time.Second, h)
