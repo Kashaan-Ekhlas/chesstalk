@@ -31,14 +31,23 @@ type FactConfig struct {
 }
 
 // embeddedFactConfig is the versioned extraction configuration loaded from the
-// same embedded scoring.json as every other threshold.
-var embeddedFactConfig = func() FactConfig {
+// same embedded scoring.json as every other threshold. It falls back to the
+// documented defaults instead of panicking during package initialisation; the
+// embedded file is validated by tests.
+var embeddedFactConfig = loadEmbeddedFactConfig()
+
+func loadEmbeddedFactConfig() FactConfig {
 	cfg, err := DefaultScoringConfig()
 	if err != nil {
-		panic("analysis: embedded scoring configuration is invalid: " + err.Error())
+		return FactConfig{
+			EarlyPlies:             30,
+			SwingThreshold:         3,
+			EndgameNonPawnMaterial: 20,
+			TimeTroubleRatio:       0.10,
+		}
 	}
 	return cfg.Facts
-}()
+}
 
 // DefaultFactConfig returns the extraction thresholds from the embedded
 // configuration. Zero values passed to ExtractFact fall back to these.
@@ -166,8 +175,10 @@ func ExtractFact(meta GameMeta, replay pgn.Replay, cfg FactConfig) (Fact, error)
 
 	// Daily chess clocks count down per move over days; a low remaining time
 	// says nothing about live time pressure. Keep clock metrics to live games
-	// so a daily-only sample cannot look permanently in time trouble.
-	isDaily := strings.EqualFold(strings.TrimSpace(meta.TimeClass), "daily")
+	// so a daily-only sample cannot look permanently in time trouble. The
+	// resolved fact time class is used because the PGN may supply it when the
+	// upstream metadata is empty.
+	isDaily := strings.EqualFold(strings.TrimSpace(fact.TimeClass), "daily")
 	base := ParseTimeControlBase(fact.TimeControl)
 	minClock := time.Duration(0)
 	clockSeen := false
@@ -259,7 +270,7 @@ func firstNonEmpty(values ...string) string {
 // ecoCode prefers the PGN's ECO code. Chess.com's monthly JSON `eco` field is
 // an opening URL, not a code, so it is only used when it looks like a code.
 func ecoCode(metaECO string, tags map[string]string) string {
-	if code := strings.TrimSpace(tags["ECO"]); code != "" {
+	if code := strings.TrimSpace(tags["ECO"]); ecoCodeRE.MatchString(code) {
 		return strings.ToUpper(code)
 	}
 	metaECO = strings.TrimSpace(metaECO)
@@ -288,6 +299,12 @@ func openingName(metaOpening string, tags map[string]string) string {
 	raw = strings.TrimRight(raw, "/")
 	if idx := strings.LastIndex(raw, "/"); idx >= 0 {
 		raw = raw[idx+1:]
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, "openings") {
+		// An ECOUrl can stop at the opening collection path, which is not an
+		// opening name.
+		return ""
 	}
 	raw = strings.ReplaceAll(raw, "-", " ")
 	return strings.TrimSpace(raw)

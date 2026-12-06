@@ -94,13 +94,13 @@ func computeMetrics(facts []Fact, cfg ScorerConfig) map[string]Metric {
 			if score >= 0.5 {
 				saves++
 			}
-			if f.Comeback {
+			if f.Result == Win {
 				comebacks++
 			}
 		}
 		if f.MaxAdvantage >= cfg.Facts.SwingThreshold {
 			advantageGames++
-			if f.BlownWin {
+			if f.Result != Win {
 				blownWins++
 			}
 		}
@@ -136,7 +136,9 @@ func computeMetrics(facts []Fact, cfg ScorerConfig) map[string]Metric {
 				endgameDraws++
 			}
 		}
-		if f.ClockAvailable {
+		if f.MinClockRatio != nil {
+			// Only games with a usable starting clock and an observed ratio
+			// count, so an unmeasured game cannot dilute the time-trouble rate.
 			clockGames++
 			if f.TimeTrouble {
 				timeTroubleGames++
@@ -153,7 +155,8 @@ func computeMetrics(facts []Fact, cfg ScorerConfig) map[string]Metric {
 	addRate(out, "score_black", blackScore, blackGames)
 	addRate(out, "score_vs_higher", higherScore, higherGames)
 	if ratedGames > 0 {
-		p := clamp(ownScoreSum/float64(ratedGames), 0.01, 0.99)
+		p := clamp(ownScoreSum/float64(ratedGames),
+			cfg.PerformanceRating.MinScore, cfg.PerformanceRating.MaxScore)
 		perf := oppRatingSum/float64(ratedGames) + 400*math.Log10(p/(1-p))
 		addMetric(out, "performance_rating", round1(perf), ratedGames)
 	}

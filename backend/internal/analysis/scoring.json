@@ -5,6 +5,7 @@
   "provisional_below": 30,
   "rating": {"min": 400, "max": 2800},
   "ovr": {"rating_weight": 0.5, "axes_weight": 0.5},
+  "performance_rating": {"min_score": 0.01, "max_score": 0.99},
   "mnt": {"time_management": 0.35, "resilience": 0.35, "conversion": 0.30},
   "conversion": {
     "blown_win_rate": {"weight": 0.5, "lo": 0.0, "hi": 0.30, "higher_better": false, "min_n": 5},

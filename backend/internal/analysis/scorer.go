@@ -30,7 +30,7 @@ func NewScorer(cfg ScorerConfig) (*Scorer, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return &Scorer{cfg: cfg}, nil
+	return &Scorer{cfg: cfg.clone()}, nil
 }
 
 // DefaultScorer loads the embedded scoring configuration.
@@ -45,15 +45,7 @@ func DefaultScorer() (*Scorer, error) {
 // Config returns a deep copy of the scoring config, so callers cannot mutate
 // the engine's rules.
 func (s *Scorer) Config() ScorerConfig {
-	cfg := s.cfg
-	cfg.Tiers = append([]TierConfig(nil), cfg.Tiers...)
-	cfg.Insights = append([]InsightRuleConfig(nil), cfg.Insights...)
-	cfg.Axes = make([]AxisConfig, len(s.cfg.Axes))
-	for i, axis := range s.cfg.Axes {
-		cfg.Axes[i] = axis
-		cfg.Axes[i].Components = append([]ComponentConfig(nil), axis.Components...)
-	}
-	return cfg
+	return s.cfg.clone()
 }
 
 // Analyze computes the complete deterministic analysis. It never performs I/O,
@@ -265,11 +257,15 @@ func (s *Scorer) overallScore(ratingScore float64, ratingOK bool, axes map[strin
 	}
 	axisMean /= float64(len(axisValues))
 
-	if !ratingOK || s.cfg.OVR.RatingWeight+s.cfg.OVR.AxesWeight <= 0 {
+	if !ratingOK {
 		return int(math.Round(clamp(axisMean, 0, 99)))
 	}
-	totalWeight := s.cfg.OVR.RatingWeight + s.cfg.OVR.AxesWeight
-	value := (s.cfg.OVR.RatingWeight*ratingScore + s.cfg.OVR.AxesWeight*axisMean) / totalWeight
+	// Scale the weights by the larger one before blending. This preserves their
+	// ratio and cannot overflow even when both are large.
+	scale := math.Max(s.cfg.OVR.RatingWeight, s.cfg.OVR.AxesWeight)
+	ratingWeight := s.cfg.OVR.RatingWeight / scale
+	axesWeight := s.cfg.OVR.AxesWeight / scale
+	value := (ratingWeight*ratingScore + axesWeight*axisMean) / (ratingWeight + axesWeight)
 	return int(math.Round(clamp(value, 0, 99)))
 }
 

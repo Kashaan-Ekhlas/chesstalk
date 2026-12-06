@@ -35,6 +35,8 @@ func at(day, hour int) time.Time {
 
 func intPtr(v int) *int { return &v }
 
+func floatPtr(v float64) *float64 { return &v }
+
 func TestDefaultScoringConfigIsValid(t *testing.T) {
 	cfg, err := DefaultScoringConfig()
 	if err != nil {
@@ -70,6 +72,17 @@ func TestLoadScoringConfigRejectsInvalid(t *testing.T) {
 		"missing axis":          func(c *ScorerConfig) { c.Axes = c.Axes[:5] },
 		"axis weight total":     func(c *ScorerConfig) { c.Axes[0].Components[0].Weight = 0.5 },
 		"duplicate insight key": func(c *ScorerConfig) { c.Insights[1].Key = c.Insights[0].Key },
+		"unknown axis metric":   func(c *ScorerConfig) { c.Axes[0].Components[0].Metric = "time_truble_rate" },
+		"unknown insight metric": func(c *ScorerConfig) {
+			c.Insights[0].Metric = "not_a_metric"
+		},
+		"session gap overflow": func(c *ScorerConfig) { c.SessionGapMinutes = int(maxSessionGapMinutes) + 1 },
+		"parity ply":           func(c *ScorerConfig) { c.EarlyParity.Plies = 10 },
+		"parity max negative":  func(c *ScorerConfig) { c.EarlyParity.MaxAbsBalance = -1 },
+		"bad performance min":  func(c *ScorerConfig) { c.PerformanceRating.MinScore = 0 },
+		"bad performance max":  func(c *ScorerConfig) { c.PerformanceRating.MaxScore = 1 },
+		"huge ovr weight":      func(c *ScorerConfig) { c.OVR.RatingWeight = 1e300 },
+		"negative ovr weight":  func(c *ScorerConfig) { c.OVR.AxesWeight = -1 },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -288,6 +301,7 @@ func TestMetricsClockEndgameAndSwing(t *testing.T) {
 	facts := []Fact{
 		testFact("1", at(1, 10), White, Win, func(f *Fact) {
 			f.ClockAvailable, f.TimeTrouble = true, true
+			f.MinClockRatio = floatPtr(0.05)
 			f.EndgameReached = true
 			f.MaxDeficit = 4
 			f.Comeback = true
@@ -295,6 +309,7 @@ func TestMetricsClockEndgameAndSwing(t *testing.T) {
 		}),
 		testFact("2", at(1, 11), White, Draw, func(f *Fact) {
 			f.ClockAvailable = true
+			f.MinClockRatio = floatPtr(0.2)
 			f.EndgameReached = true
 			f.MaxDeficit = 5
 			f.MaxAdvantage = 6
@@ -302,6 +317,7 @@ func TestMetricsClockEndgameAndSwing(t *testing.T) {
 		}),
 		testFact("3", at(1, 12), White, Loss, func(f *Fact) {
 			f.ClockAvailable = true
+			f.MinClockRatio = floatPtr(0.3)
 			f.MaxDeficit = 2
 			f.Plies = 20
 		}),
@@ -344,17 +360,42 @@ func TestMetricsSessionAndMonthlyConsistency(t *testing.T) {
 		testFact("3", time.Date(2026, 1, 1, 10, 40, 0, 0, time.UTC), White, Loss),
 		// Still within 30 minutes of the previous game: same session.
 		testFact("4", time.Date(2026, 1, 1, 10, 55, 0, 0, time.UTC), White, Win),
-		// Gap over 30 minutes from the last loss: not the same session.
 		testFact("5", time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), White, Win),
-		testFact("6", time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC), White, Draw),
+		testFact("6", time.Date(2026, 1, 1, 14, 0, 0, 0, time.UTC), White, Loss),
+		// Directly after a loss but over 30 minutes later: not the same session.
+		testFact("7", time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC), White, Win),
+		testFact("8", time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC), White, Draw),
 	}
 	m := computeMetrics(facts, cfg)
 	if got := m["post_loss_score"]; math.Abs(got.Value-1.0) > 1e-9 || got.N != 2 {
 		t.Errorf("post_loss_score = %+v, want 1.0 n=2", got)
 	}
-	// January score = 3/5 = 0.6, February score = 0.5; stddev = 0.05.
-	if got := m["monthly_consistency"]; math.Abs(got.Value-0.95) > 1e-9 || got.N != 2 {
-		t.Errorf("monthly_consistency = %+v, want 0.95 n=2", got)
+	// January score = 4/7, February score = 0.5; stddev = 1/28.
+	if got := m["monthly_consistency"]; math.Abs(got.Value-(1.0-1.0/28.0)) > 1e-6 || got.N != 2 {
+		t.Errorf("monthly_consistency = %+v, want %v n=2", got, 1.0-1.0/28.0)
+	}
+}
+
+func TestMetricsTimeTroubleRequiresMeasuredRatio(t *testing.T) {
+	cfg, err := DefaultScoringConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := []Fact{
+		testFact("1", at(1, 10), White, Win, func(f *Fact) {
+			f.ClockAvailable, f.TimeTrouble = true, true
+			f.MinClockRatio = floatPtr(0)
+		}),
+		// Clock comments exist but the starting time is unknown: no ratio, so
+		// this game must not count in the time-trouble denominator.
+		testFact("2", at(1, 11), White, Win, func(f *Fact) {
+			f.ClockAvailable = true
+		}),
+	}
+	m := computeMetrics(facts, cfg)
+	got, ok := m["time_trouble_rate"]
+	if !ok || got.N != 1 || math.Abs(got.Value-1) > 1e-9 {
+		t.Errorf("time_trouble_rate = %+v, want 1 n=1", got)
 	}
 }
 
@@ -456,8 +497,14 @@ func TestAnalyzeIsDeterministicAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Analyze() second error = %v", err)
 	}
-	a, _ := json.Marshal(first)
-	b, _ := json.Marshal(second)
+	a, err := json.Marshal(first)
+	if err != nil {
+		t.Fatalf("marshal first analysis: %v", err)
+	}
+	b, err := json.Marshal(second)
+	if err != nil {
+		t.Fatalf("marshal second analysis: %v", err)
+	}
 	if !bytes.Equal(a, b) {
 		t.Fatal("Analyze() is not deterministic")
 	}
@@ -760,6 +807,45 @@ func TestScorerConstruction(t *testing.T) {
 	if scorer.Config().Axes[0].Components[0].Weight == 99 || scorer.Config().Tiers[0].Name == "mutated" {
 		t.Error("Config() exposed mutable storage")
 	}
+
+	// NewScorer must also take its own copy of the caller's config.
+	input := scorer.Config()
+	built, err := NewScorer(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.Axes[0].Components[0].Weight = 42
+	input.Tiers[0].Name = "changed"
+	if got := built.Config(); got.Axes[0].Components[0].Weight == 42 || got.Tiers[0].Name == "changed" {
+		t.Error("NewScorer retained the caller's slices")
+	}
+}
+
+func TestOverallScoreHandlesHugeWeights(t *testing.T) {
+	scorer, err := DefaultScorer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := scorer.Config()
+	cfg.OVR.RatingWeight = 1e300
+	cfg.OVR.AxesWeight = 3e300
+	if _, err := NewScorer(cfg); err == nil {
+		t.Fatal("NewScorer accepted weights above maxWeight")
+	}
+	cfg.OVR.RatingWeight = maxWeight
+	cfg.OVR.AxesWeight = maxWeight / 2
+	custom, err := NewScorer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	axes := map[string]axisOutcome{
+		"attack":  {key: "attack", value: 0.8, available: true},
+		"defence": {key: "defence", value: 0.8, available: true},
+	}
+	ovr := custom.overallScore(90, true, axes, 80, true)
+	if ovr <= 0 || ovr > 99 {
+		t.Errorf("overallScore with large weights = %d", ovr)
+	}
 }
 
 func TestArchetypeWithoutAxes(t *testing.T) {
@@ -790,8 +876,8 @@ func TestInsightTieBreakAndSingleCandidate(t *testing.T) {
 		"early_collapse_rate": {Value: 0.185, N: 40},
 	}
 	got := scorer.strength(metrics)
-	if got.Key != "black_score" && got.Key != "early_resilience" {
-		t.Errorf("tie strength = %q, want one of the tied rules", got.Key)
+	if got.Key != "black_score" {
+		t.Errorf("tie strength = %q, want black_score", got.Key)
 	}
 	only := map[string]Metric{"endgame_conversion": {Value: 0.9, N: 40}}
 	strength := scorer.strength(only)

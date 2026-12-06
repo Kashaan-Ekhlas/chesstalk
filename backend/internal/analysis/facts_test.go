@@ -90,6 +90,7 @@ func TestExtractFactIgnoresDailyClockForTimeTrouble(t *testing.T) {
 [White "Erik"]
 [Black "Opp"]
 [Result "1-0"]
+[TimeClass "daily"]
 [TimeControl "1/86400"]
 
 1. e4 {[%clk 0:00:05]} e5 {[%clk 0:00:05]} 1-0
@@ -97,10 +98,11 @@ func TestExtractFactIgnoresDailyClockForTimeTrouble(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
+	// TimeClass is intentionally absent from the upstream metadata so the PGN
+	// tag is what resolves it.
 	fact, err := ExtractFact(GameMeta{
 		URL:         "https://www.chess.com/game/daily/1",
 		EndTime:     time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-		TimeClass:   "daily",
 		Color:       White,
 		Result:      Win,
 		TimeControl: "1/86400",
@@ -108,9 +110,39 @@ func TestExtractFactIgnoresDailyClockForTimeTrouble(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExtractFact() error = %v", err)
 	}
+	if fact.TimeClass != "daily" {
+		t.Errorf("TimeClass = %q, want daily", fact.TimeClass)
+	}
 	if fact.ClockAvailable || fact.TimeTrouble || fact.MinClockRatio != nil {
 		t.Errorf("daily clock metrics = available %v, trouble %v, ratio %v",
 			fact.ClockAvailable, fact.TimeTrouble, fact.MinClockRatio)
+	}
+}
+
+func TestExtractFactRejectsInvalidPGNECOAndCollectionURL(t *testing.T) {
+	replay := pgn.Replay{
+		Moves: []pgn.Move{{Ply: 1, SAN: "e4"}},
+		Tags: map[string]string{
+			"ECO":    "?",
+			"ECOUrl": "https://www.chess.com/openings/",
+		},
+	}
+	fact, err := ExtractFact(GameMeta{
+		URL:       "https://www.chess.com/game/live/10",
+		EndTime:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		TimeClass: "blitz",
+		Color:     White,
+		Result:    Win,
+		ECO:       "B08",
+	}, replay, DefaultFactConfig())
+	if err != nil {
+		t.Fatalf("ExtractFact() error = %v", err)
+	}
+	if fact.ECO != "B08" {
+		t.Errorf("ECO = %q, want valid metadata B08", fact.ECO)
+	}
+	if fact.Opening != "" {
+		t.Errorf("Opening = %q, want empty", fact.Opening)
 	}
 }
 

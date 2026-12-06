@@ -35,6 +35,13 @@ type OVRConfig struct {
 	AxesWeight   float64 `json:"axes_weight"`
 }
 
+// PerformanceRatingConfig clamps the score fraction used by the approximate
+// performance rating, keeping the logistic limits in the versioned rules.
+type PerformanceRatingConfig struct {
+	MinScore float64 `json:"min_score"`
+	MaxScore float64 `json:"max_score"`
+}
+
 // MNTConfig weights the mental composite.
 type MNTConfig struct {
 	TimeManagement float64 `json:"time_management"`
@@ -107,23 +114,24 @@ type InsightRuleConfig struct {
 
 // ScorerConfig is the complete embedded scoring configuration.
 type ScorerConfig struct {
-	Version            int                 `json:"version"`
-	Shrinkage          ShrinkageConfig     `json:"shrinkage"`
-	Confidence         ConfidenceConfig    `json:"confidence"`
-	ProvisionalBelow   int                 `json:"provisional_below"`
-	Rating             RatingConfig        `json:"rating"`
-	OVR                OVRConfig           `json:"ovr"`
-	MNT                MNTConfig           `json:"mnt"`
-	Conversion         ConversionConfig    `json:"conversion"`
-	Facts              FactConfig          `json:"facts"`
-	QuickWinPlies      int                 `json:"quick_win_plies"`
-	EarlyParity        EarlyParityConfig   `json:"early_parity"`
-	EarlyCollapsePlies int                 `json:"early_collapse_plies"`
-	SessionGapMinutes  int                 `json:"session_gap_minutes"`
-	Archetype          ArchetypeConfig     `json:"archetype"`
-	Tiers              []TierConfig        `json:"tiers"`
-	Axes               []AxisConfig        `json:"axes"`
-	Insights           []InsightRuleConfig `json:"insights"`
+	Version            int                     `json:"version"`
+	Shrinkage          ShrinkageConfig         `json:"shrinkage"`
+	Confidence         ConfidenceConfig        `json:"confidence"`
+	ProvisionalBelow   int                     `json:"provisional_below"`
+	Rating             RatingConfig            `json:"rating"`
+	OVR                OVRConfig               `json:"ovr"`
+	PerformanceRating  PerformanceRatingConfig `json:"performance_rating"`
+	MNT                MNTConfig               `json:"mnt"`
+	Conversion         ConversionConfig        `json:"conversion"`
+	Facts              FactConfig              `json:"facts"`
+	QuickWinPlies      int                     `json:"quick_win_plies"`
+	EarlyParity        EarlyParityConfig       `json:"early_parity"`
+	EarlyCollapsePlies int                     `json:"early_collapse_plies"`
+	SessionGapMinutes  int                     `json:"session_gap_minutes"`
+	Archetype          ArchetypeConfig         `json:"archetype"`
+	Tiers              []TierConfig            `json:"tiers"`
+	Axes               []AxisConfig            `json:"axes"`
+	Insights           []InsightRuleConfig     `json:"insights"`
 }
 
 // LoadScoringConfig parses and validates JSON scoring configuration.
@@ -160,10 +168,17 @@ func (c ScorerConfig) Validate() error {
 	if c.Rating.Min < 0 || c.Rating.Max <= c.Rating.Min {
 		return fmt.Errorf("invalid rating bounds")
 	}
-	if c.OVR.RatingWeight < 0 || c.OVR.AxesWeight < 0 || c.OVR.RatingWeight+c.OVR.AxesWeight <= 0 {
+	if c.PerformanceRating.MinScore <= 0 || c.PerformanceRating.MaxScore >= 1 ||
+		c.PerformanceRating.MinScore >= c.PerformanceRating.MaxScore {
+		return fmt.Errorf("performance rating score bounds must satisfy 0 < min < max < 1")
+	}
+	if !validWeight(c.OVR.RatingWeight) || !validWeight(c.OVR.AxesWeight) ||
+		(c.OVR.RatingWeight == 0 && c.OVR.AxesWeight == 0) {
 		return fmt.Errorf("invalid OVR weights")
 	}
-	if c.MNT.TimeManagement < 0 || c.MNT.Resilience < 0 || c.MNT.Conversion < 0 || c.MNT.TimeManagement+c.MNT.Resilience+c.MNT.Conversion <= 0 {
+	if !validWeight(c.MNT.TimeManagement) || !validWeight(c.MNT.Resilience) ||
+		!validWeight(c.MNT.Conversion) ||
+		c.MNT.TimeManagement+c.MNT.Resilience+c.MNT.Conversion <= 0 {
 		return fmt.Errorf("invalid MNT weights")
 	}
 	conversionParts := []struct {
@@ -175,7 +190,7 @@ func (c ScorerConfig) Validate() error {
 	}
 	conversionWeight := 0.0
 	for _, part := range conversionParts {
-		if part.cfg.Weight < 0 || part.cfg.Hi <= part.cfg.Lo || part.cfg.MinN < 0 {
+		if !validWeight(part.cfg.Weight) || part.cfg.Hi <= part.cfg.Lo || part.cfg.MinN < 0 {
 			return fmt.Errorf("conversion component %q is invalid", part.name)
 		}
 		conversionWeight += part.cfg.Weight
@@ -190,8 +205,13 @@ func (c ScorerConfig) Validate() error {
 	if c.QuickWinPlies < 1 || c.EarlyCollapsePlies < 1 || c.SessionGapMinutes < 1 {
 		return fmt.Errorf("metric thresholds must be positive")
 	}
-	if c.EarlyParity.Plies < 1 || c.EarlyParity.MaxAbsBalance < 0 {
-		return fmt.Errorf("invalid early parity config")
+	if int64(c.SessionGapMinutes) > maxSessionGapMinutes {
+		return fmt.Errorf("session_gap_minutes is too large")
+	}
+	if c.EarlyParity.Plies != 20 || c.EarlyParity.MaxAbsBalance < 0 {
+		// Facts store the material balance after ply 20, so any other parity ply
+		// would silently compare the wrong position.
+		return fmt.Errorf("early parity must be measured at ply 20")
 	}
 	if c.Archetype.QueenMinOVR < 0 || c.Archetype.QueenMinOVR > 99 ||
 		c.Archetype.QueenFloor < 0 || c.Archetype.QueenFloor > 99 || c.Archetype.DominanceMargin < 0 {
@@ -232,7 +252,12 @@ func (c ScorerConfig) Validate() error {
 		var total float64
 		for j := range axis.Components {
 			component := &axis.Components[j]
-			if component.Metric == "" || component.Weight <= 0 || component.Hi <= component.Lo || component.MinN < 0 {
+			if !knownMetrics[component.Metric] {
+				return fmt.Errorf("axis %q component %d references unknown metric %q",
+					axis.Name, j, component.Metric)
+			}
+			if !validWeight(component.Weight) || component.Weight <= 0 ||
+				component.Hi <= component.Lo || component.MinN < 0 {
 				return fmt.Errorf("axis %q component %d is invalid", axis.Name, j)
 			}
 			total += component.Weight
@@ -245,7 +270,7 @@ func (c ScorerConfig) Validate() error {
 	seenInsights := make(map[string]bool, len(c.Insights))
 	for i := range c.Insights {
 		rule := &c.Insights[i]
-		if rule.Key == "" || rule.Metric == "" || rule.Strength == "" || rule.Weakness == "" ||
+		if rule.Key == "" || !knownMetrics[rule.Metric] || rule.Strength == "" || rule.Weakness == "" ||
 			rule.Hi <= rule.Lo || rule.MinN < 0 {
 			return fmt.Errorf("insight rule %d is invalid", i)
 		}
@@ -260,4 +285,62 @@ func (c ScorerConfig) Validate() error {
 // DefaultScoringConfig returns the embedded, validated scoring configuration.
 func DefaultScoringConfig() (ScorerConfig, error) {
 	return LoadScoringConfig(scoringJSON)
+}
+
+// maxWeight bounds configured weights so no product can overflow float64 when
+// multiplied by a 0-99 score.
+const maxWeight = 1e6
+
+// maxSessionGapMinutes bounds the session gap before the duration conversion
+// overflows.
+const maxSessionGapMinutes = math.MaxInt64 / int64(time.Minute)
+
+func validWeight(v float64) bool {
+	return v >= 0 && v <= maxWeight
+}
+
+// knownMetrics is every metric key computeMetrics can emit. Configuration that
+// references anything else is a typo, not an absent sample.
+var knownMetrics = map[string]bool{
+	"win_rate":                   true,
+	"draw_rate":                  true,
+	"loss_rate":                  true,
+	"score":                      true,
+	"score_white":                true,
+	"score_black":                true,
+	"score_vs_higher":            true,
+	"performance_rating":         true,
+	"mate_win_share":             true,
+	"quick_win_share":            true,
+	"aggression_index":           true,
+	"opposite_castling_rate":     true,
+	"save_rate":                  true,
+	"avg_loss_length":            true,
+	"early_collapse_rate":        true,
+	"comeback_rate":              true,
+	"blown_win_rate":             true,
+	"timeout_loss_rate":          true,
+	"time_trouble_rate":          true,
+	"opening_concentration":      true,
+	"opening_breadth":            true,
+	"score_most_played_openings": true,
+	"early_parity_rate":          true,
+	"endgame_conversion":         true,
+	"endgame_hold":               true,
+	"endgame_score":              true,
+	"post_loss_score":            true,
+	"monthly_consistency":        true,
+}
+
+// clone returns a deep copy so callers cannot mutate shared slices.
+func (c ScorerConfig) clone() ScorerConfig {
+	out := c
+	out.Tiers = append([]TierConfig(nil), c.Tiers...)
+	out.Insights = append([]InsightRuleConfig(nil), c.Insights...)
+	out.Axes = make([]AxisConfig, len(c.Axes))
+	for i, axis := range c.Axes {
+		out.Axes[i] = axis
+		out.Axes[i].Components = append([]ComponentConfig(nil), axis.Components...)
+	}
+	return out
 }
