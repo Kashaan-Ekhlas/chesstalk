@@ -1,7 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/analysis"
@@ -132,5 +136,87 @@ func TestNewSample(t *testing.T) {
 	}
 	if s.Metrics["score"].N != 40 {
 		t.Errorf("metrics = %+v", s.Metrics)
+	}
+}
+
+func TestInsightStatsFor(t *testing.T) {
+	cfg := analysis.ScorerConfig{Insights: []analysis.InsightRuleConfig{
+		{Key: "aggression", Metric: "aggression_index", Lo: 1, Hi: 7, HigherBetter: true, MinN: 5},
+		{Key: "time_management", Metric: "time_trouble_rate", Lo: 0, Hi: 0.4, HigherBetter: false, MinN: 8},
+	}}
+	samples := make([]sample, 0, 12)
+	for i := range 12 {
+		samples = append(samples, sample{Metrics: map[string]analysis.Metric{
+			"aggression_index":  {Value: 1 + float64(i)/2, N: 10},
+			"time_trouble_rate": {Value: float64(i) / 20, N: 10},
+		}})
+	}
+	// Below the rule's minimum, so it must not enter that distribution.
+	samples = append(samples, sample{Metrics: map[string]analysis.Metric{
+		"time_trouble_rate": {Value: 0.9, N: 2},
+	}})
+
+	stats := insightStatsFor(samples, cfg)
+	if len(stats) != 2 {
+		t.Fatalf("stats = %d", len(stats))
+	}
+	byKey := make(map[string]componentStats, len(stats))
+	for _, stat := range stats {
+		byKey[stat.UsedBy[0]] = stat
+	}
+	if got := byKey["aggression"]; got.Samples != 12 || got.SuggestedLo >= got.SuggestedHi {
+		t.Errorf("aggression = %+v", got)
+	}
+	if got := byKey["time_management"]; got.Samples != 12 || got.SuggestedHi >= 0.9 {
+		t.Errorf("time_management = %+v", got)
+	}
+}
+
+func TestReplayRebuildsReports(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "calibration.json")
+	mdPath := filepath.Join(dir, "calibration.md")
+	seed := report{
+		GeneratedAt: "2026-12-06T00:00:00Z", Seed: 1, SampleCount: 1,
+		Samples: []sample{{
+			Username: "a", Rating: 1500, OVR: 50, Tier: "walnut", Archetype: "pawn",
+			Metrics: map[string]analysis.Metric{"score": {Value: 0.5, N: 20}},
+		}},
+	}
+	if err := writeJSON(jsonPath, seed); err != nil {
+		t.Fatalf("writeJSON() error = %v", err)
+	}
+	opts := options{fromJSON: jsonPath, out: mdPath, jsonOut: jsonPath}
+	if err := replay(opts, analysis.ScorerConfig{}); err != nil {
+		t.Fatalf("replay() error = %v", err)
+	}
+	data, err := os.ReadFile(mdPath)
+	if err != nil {
+		t.Fatalf("read report: %v", err)
+	}
+	if !strings.Contains(string(data), "# Scoring Calibration") {
+		t.Errorf("report = %q", data)
+	}
+	written, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatalf("read json: %v", err)
+	}
+	var got report
+	if err := json.Unmarshal(written, &got); err != nil {
+		t.Fatalf("decode json: %v", err)
+	}
+	if got.SampleCount != 1 || len(got.Samples) != 1 {
+		t.Errorf("replayed report = %+v", got)
+	}
+}
+
+func TestReplayRejectsEmptySamples(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "calibration.json")
+	if err := writeJSON(jsonPath, report{Seed: 1}); err != nil {
+		t.Fatalf("writeJSON() error = %v", err)
+	}
+	if err := replay(options{fromJSON: jsonPath, out: filepath.Join(dir, "x.md")}, analysis.ScorerConfig{}); err == nil {
+		t.Fatal("replay() error = nil, want error")
 	}
 }

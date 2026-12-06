@@ -32,6 +32,7 @@ type options struct {
 	seed      uint64
 	out       string
 	jsonOut   string
+	fromJSON  string
 	countries string
 	titles    string
 	delay     time.Duration
@@ -58,7 +59,16 @@ func run() error {
 	flag.StringVar(&opts.titles, "titles", "GM,IM,FM,CM,WGM,WIM", "titles to sample")
 	flag.DurationVar(&opts.delay, "delay", 200*time.Millisecond, "pause between players")
 	flag.DurationVar(&opts.timeout, "timeout", 45*time.Minute, "overall deadline")
+	flag.StringVar(&opts.fromJSON, "from-json", "", "rebuild reports from a previous calibration JSON without fetching")
 	flag.Parse()
+
+	scorer, err := analysis.DefaultScorer()
+	if err != nil {
+		return err
+	}
+	if opts.fromJSON != "" {
+		return replay(opts, scorer.Config())
+	}
 
 	userAgent := strings.TrimSpace(os.Getenv("CHESSCOM_USER_AGENT"))
 	if userAgent == "" {
@@ -73,10 +83,6 @@ func run() error {
 	client, err := chesscom.New(chesscom.Config{
 		BaseURL: base, UserAgent: userAgent, Cache: chesscom.NewMemoryCache(), Log: log,
 	})
-	if err != nil {
-		return err
-	}
-	scorer, err := analysis.DefaultScorer()
 	if err != nil {
 		return err
 	}
@@ -157,6 +163,36 @@ func run() error {
 		}
 	}
 	fmt.Printf("wrote %s (%d samples from %d attempted)\n", opts.out, len(samples), attempted)
+	return nil
+}
+
+// replay rebuilds both reports from a previously captured calibration JSON.
+// It never touches the network, so bounds can be refined without another
+// sampling pass.
+func replay(opts options, cfg analysis.ScorerConfig) error {
+	data, err := os.ReadFile(opts.fromJSON)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", opts.fromJSON, err)
+	}
+	var rep report
+	if err := json.Unmarshal(data, &rep); err != nil {
+		return fmt.Errorf("decode %s: %w", opts.fromJSON, err)
+	}
+	if len(rep.Samples) == 0 {
+		return fmt.Errorf("%s contains no samples", opts.fromJSON)
+	}
+	sort.Slice(rep.Samples, func(i, j int) bool { return rep.Samples[i].Username < rep.Samples[j].Username })
+	rep.Components = componentStatsFor(rep.Samples, cfg)
+	rep.Insights = insightStatsFor(rep.Samples, cfg)
+	if err := writeReport(opts.out, rep); err != nil {
+		return err
+	}
+	if opts.jsonOut != "" {
+		if err := writeJSON(opts.jsonOut, rep); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("rebuilt %s from %s (%d samples, no network)\n", opts.out, opts.fromJSON, len(rep.Samples))
 	return nil
 }
 
@@ -331,6 +367,7 @@ type report struct {
 	Tiers        map[string]int   `json:"tiers"`
 	Archetypes   map[string]int   `json:"archetypes"`
 	Components   []componentStats `json:"components"`
+	Insights     []componentStats `json:"insight_components"`
 	Samples      []sample         `json:"samples"`
 }
 
@@ -397,7 +434,57 @@ func buildReport(samples []sample, cfg analysis.ScorerConfig, opts options, cand
 	}
 
 	rep.Components = componentStatsFor(samples, cfg)
+	rep.Insights = insightStatsFor(samples, cfg)
 	return rep
+}
+
+// metricValues returns the values of one metric for samples that meet minN.
+func metricValues(samples []sample, key string, minN int) []float64 {
+	values := make([]float64, 0, len(samples))
+	for _, s := range samples {
+		metric, ok := s.Metrics[key]
+		if !ok || metric.N < minN {
+			continue
+		}
+		values = append(values, metric.Value)
+	}
+	return values
+}
+
+// applyPercentiles fills the observed and suggested bounds from values.
+func applyPercentiles(stat *componentStats, key string, values []float64) {
+	stat.Samples = len(values)
+	if len(values) >= 10 {
+		stat.P05 = round(percentile(values, 0.05), precisionFor(key))
+		stat.P50 = round(percentile(values, 0.50), precisionFor(key))
+		stat.P95 = round(percentile(values, 0.95), precisionFor(key))
+		stat.SuggestedLo = stat.P05
+		stat.SuggestedHi = stat.P95
+		return
+	}
+	stat.SuggestedLo = stat.CurrentLo
+	stat.SuggestedHi = stat.CurrentHi
+}
+
+// insightStatsFor reports the distributions behind the insight rules. They
+// share metrics with the axes but often use different sample minimums.
+func insightStatsFor(samples []sample, cfg analysis.ScorerConfig) []componentStats {
+	out := make([]componentStats, 0, len(cfg.Insights))
+	for _, rule := range cfg.Insights {
+		stat := componentStats{
+			Metric: rule.Metric, UsedBy: []string{rule.Key}, MinN: rule.MinN,
+			HigherIsOK: rule.HigherBetter, CurrentLo: rule.Lo, CurrentHi: rule.Hi,
+		}
+		applyPercentiles(&stat, rule.Metric, metricValues(samples, rule.Metric, rule.MinN))
+		out = append(out, stat)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Metric == out[j].Metric {
+			return out[i].UsedBy[0] < out[j].UsedBy[0]
+		}
+		return out[i].Metric < out[j].Metric
+	})
+	return out
 }
 
 func componentStatsFor(samples []sample, cfg analysis.ScorerConfig) []componentStats {
@@ -428,25 +515,7 @@ func componentStatsFor(samples []sample, cfg analysis.ScorerConfig) []componentS
 	out := make([]componentStats, 0, len(keys))
 	for _, key := range keys {
 		stat := seen[key]
-		values := make([]float64, 0, len(samples))
-		for _, s := range samples {
-			metric, ok := s.Metrics[key]
-			if !ok || metric.N < stat.MinN {
-				continue
-			}
-			values = append(values, metric.Value)
-		}
-		stat.Samples = len(values)
-		if len(values) >= 10 {
-			stat.P05 = round(percentile(values, 0.05), precisionFor(key))
-			stat.P50 = round(percentile(values, 0.50), precisionFor(key))
-			stat.P95 = round(percentile(values, 0.95), precisionFor(key))
-			stat.SuggestedLo = stat.P05
-			stat.SuggestedHi = stat.P95
-		} else {
-			stat.SuggestedLo = stat.CurrentLo
-			stat.SuggestedHi = stat.CurrentHi
-		}
+		applyPercentiles(stat, key, metricValues(samples, key, stat.MinN))
 		out = append(out, *stat)
 	}
 	return out
@@ -566,6 +635,19 @@ func writeReport(path string, rep report) error {
 	for _, comp := range rep.Components {
 		fmt.Fprintf(&b, "| `%s` | %s | %d | [%g, %g] | %g / %g / %g | [%g, %g] |\n",
 			comp.Metric, strings.Join(comp.UsedBy, ", "), comp.Samples,
+			comp.CurrentLo, comp.CurrentHi, comp.P05, comp.P50, comp.P95,
+			comp.SuggestedLo, comp.SuggestedHi)
+	}
+	fmt.Fprintf(&b, "\n")
+
+	fmt.Fprintf(&b, "## Insight rule bounds\n\n")
+	fmt.Fprintf(&b, "Strength/weakness rules reuse these metrics with their own `min_n`, so their ")
+	fmt.Fprintf(&b, "distributions can differ from the radar components above.\n\n")
+	fmt.Fprintf(&b, "| Rule | Metric | n | Current [lo, hi] | Observed p05 / p50 / p95 | Suggested [lo, hi] |\n")
+	fmt.Fprintf(&b, "| --- | --- | ---: | --- | --- | --- |\n")
+	for _, comp := range rep.Insights {
+		fmt.Fprintf(&b, "| `%s` | `%s` | %d | [%g, %g] | %g / %g / %g | [%g, %g] |\n",
+			strings.Join(comp.UsedBy, ", "), comp.Metric, comp.Samples,
 			comp.CurrentLo, comp.CurrentHi, comp.P05, comp.P50, comp.P95,
 			comp.SuggestedLo, comp.SuggestedHi)
 	}
