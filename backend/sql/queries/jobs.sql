@@ -1,17 +1,12 @@
 -- name: EnqueueJob :one
-WITH inserted AS (
-    INSERT INTO jobs (kind, payload, dedupe_key, max_attempts, run_after)
-    VALUES (@kind, @payload, @dedupe_key, @max_attempts, now())
-    ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND status IN ('queued', 'running') DO NOTHING
-    RETURNING *
-)
-SELECT * FROM inserted
-UNION ALL
-SELECT * FROM jobs
-WHERE @dedupe_key::text IS NOT NULL
-  AND dedupe_key = @dedupe_key
-  AND status IN ('queued', 'running')
-LIMIT 1;
+-- The partial unique index makes active jobs idempotent. DO UPDATE (rather
+-- than DO NOTHING plus a second SELECT) returns the winner atomically even when
+-- concurrent transactions insert the same dedupe key.
+INSERT INTO jobs (kind, payload, dedupe_key, max_attempts, run_after)
+VALUES (@kind, @payload, @dedupe_key, @max_attempts, now())
+ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND status IN ('queued', 'running')
+DO UPDATE SET updated_at = jobs.updated_at
+RETURNING *;
 
 -- name: ClaimJob :one
 WITH next AS (

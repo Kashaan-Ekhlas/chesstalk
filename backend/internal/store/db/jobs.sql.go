@@ -80,19 +80,11 @@ func (q *Queries) CompleteJob(ctx context.Context, arg CompleteJobParams) (int64
 }
 
 const enqueueJob = `-- name: EnqueueJob :one
-WITH inserted AS (
-    INSERT INTO jobs (kind, payload, dedupe_key, max_attempts, run_after)
-    VALUES ($1, $2, $3, $4, now())
-    ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND status IN ('queued', 'running') DO NOTHING
-    RETURNING id, kind, payload, dedupe_key, status, attempts, max_attempts, run_after, locked_by, locked_at, progress, result, last_error, created_at, updated_at
-)
-SELECT id, kind, payload, dedupe_key, status, attempts, max_attempts, run_after, locked_by, locked_at, progress, result, last_error, created_at, updated_at FROM inserted
-UNION ALL
-SELECT id, kind, payload, dedupe_key, status, attempts, max_attempts, run_after, locked_by, locked_at, progress, result, last_error, created_at, updated_at FROM jobs
-WHERE $3::text IS NOT NULL
-  AND dedupe_key = $3
-  AND status IN ('queued', 'running')
-LIMIT 1
+INSERT INTO jobs (kind, payload, dedupe_key, max_attempts, run_after)
+VALUES ($1, $2, $3, $4, now())
+ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND status IN ('queued', 'running')
+DO UPDATE SET updated_at = jobs.updated_at
+RETURNING id, kind, payload, dedupe_key, status, attempts, max_attempts, run_after, locked_by, locked_at, progress, result, last_error, created_at, updated_at
 `
 
 type EnqueueJobParams struct {
@@ -102,32 +94,17 @@ type EnqueueJobParams struct {
 	MaxAttempts int32   `json:"max_attempts"`
 }
 
-type EnqueueJobRow struct {
-	ID          int64      `json:"id"`
-	Kind        string     `json:"kind"`
-	Payload     []byte     `json:"payload"`
-	DedupeKey   *string    `json:"dedupe_key"`
-	Status      string     `json:"status"`
-	Attempts    int32      `json:"attempts"`
-	MaxAttempts int32      `json:"max_attempts"`
-	RunAfter    time.Time  `json:"run_after"`
-	LockedBy    *string    `json:"locked_by"`
-	LockedAt    *time.Time `json:"locked_at"`
-	Progress    []byte     `json:"progress"`
-	Result      []byte     `json:"result"`
-	LastError   *string    `json:"last_error"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-}
-
-func (q *Queries) EnqueueJob(ctx context.Context, arg EnqueueJobParams) (EnqueueJobRow, error) {
+// The partial unique index makes active jobs idempotent. DO UPDATE (rather
+// than DO NOTHING plus a second SELECT) returns the winner atomically even when
+// concurrent transactions insert the same dedupe key.
+func (q *Queries) EnqueueJob(ctx context.Context, arg EnqueueJobParams) (Job, error) {
 	row := q.db.QueryRow(ctx, enqueueJob,
 		arg.Kind,
 		arg.Payload,
 		arg.DedupeKey,
 		arg.MaxAttempts,
 	)
-	var i EnqueueJobRow
+	var i Job
 	err := row.Scan(
 		&i.ID,
 		&i.Kind,

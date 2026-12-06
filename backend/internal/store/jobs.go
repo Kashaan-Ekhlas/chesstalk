@@ -64,17 +64,6 @@ func (s *Store) EnqueueJob(ctx context.Context, in EnqueueInput) (Job, error) {
 		MaxAttempts: safeInt32(maxAttempts),
 	})
 	if err != nil {
-		if errors.Is(mapErr(err), ErrNotFound) && in.DedupeKey != nil {
-			for range 3 {
-				existing, ok, lookupErr := s.ActiveJobByDedupe(ctx, *in.DedupeKey)
-				if lookupErr != nil {
-					return Job{}, lookupErr
-				}
-				if ok {
-					return existing, nil
-				}
-			}
-		}
 		return Job{}, fmt.Errorf("enqueue job: %w", err)
 	}
 	return toJob(db.Job(row)), nil
