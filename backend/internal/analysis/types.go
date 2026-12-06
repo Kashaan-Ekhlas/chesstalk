@@ -9,7 +9,7 @@ const (
 	// SchemaVersion versions the PlayerAnalysis JSON contract.
 	SchemaVersion = 1
 	// FeaturesVersion versions fact extraction. Changing it requires refetching.
-	FeaturesVersion = 2
+	FeaturesVersion = 3
 	// ScoringVersion versions weights, bounds and thresholds.
 	ScoringVersion = 1
 )

@@ -58,6 +58,62 @@ func TestDefaultFactConfigComesFromScoringJSON(t *testing.T) {
 	}
 }
 
+func TestExtractFactPrefersPGNECOAndOpening(t *testing.T) {
+	replay := pgn.Replay{
+		Moves: []pgn.Move{{Ply: 1, SAN: "e4"}},
+		Tags: map[string]string{
+			"ECO":    "B08",
+			"ECOUrl": "https://www.chess.com/openings/Pirc-Defense-Classical-Variation",
+		},
+	}
+	fact, err := ExtractFact(GameMeta{
+		URL:       "https://www.chess.com/game/live/9",
+		EndTime:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		TimeClass: "blitz",
+		Color:     White,
+		Result:    Win,
+		ECO:       "https://www.chess.com/openings/Pirc-Defense-Classical-Variation",
+	}, replay, DefaultFactConfig())
+	if err != nil {
+		t.Fatalf("ExtractFact() error = %v", err)
+	}
+	if fact.ECO != "B08" {
+		t.Errorf("ECO = %q, want B08", fact.ECO)
+	}
+	if fact.Opening != "Pirc Defense Classical Variation" {
+		t.Errorf("Opening = %q", fact.Opening)
+	}
+}
+
+func TestExtractFactIgnoresDailyClockForTimeTrouble(t *testing.T) {
+	replay, err := pgn.Parse(`[Event "Daily"]
+[White "Erik"]
+[Black "Opp"]
+[Result "1-0"]
+[TimeControl "1/86400"]
+
+1. e4 {[%clk 0:00:05]} e5 {[%clk 0:00:05]} 1-0
+`)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	fact, err := ExtractFact(GameMeta{
+		URL:         "https://www.chess.com/game/daily/1",
+		EndTime:     time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		TimeClass:   "daily",
+		Color:       White,
+		Result:      Win,
+		TimeControl: "1/86400",
+	}, replay, DefaultFactConfig())
+	if err != nil {
+		t.Fatalf("ExtractFact() error = %v", err)
+	}
+	if fact.ClockAvailable || fact.TimeTrouble || fact.MinClockRatio != nil {
+		t.Errorf("daily clock metrics = available %v, trouble %v, ratio %v",
+			fact.ClockAvailable, fact.TimeTrouble, fact.MinClockRatio)
+	}
+}
+
 func TestExtractFactMateWin(t *testing.T) {
 	replay, err := pgn.Parse(mateFactPGN)
 	if err != nil {
@@ -329,7 +385,13 @@ func TestExtractFactGoldenRealGame(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal fact: %v", err)
 	}
-	want, err := os.ReadFile(filepath.Join("testdata", "erik_2014_01_05_fact.json"))
+	golden := filepath.Join("testdata", "erik_2014_01_05_fact.json")
+	if os.Getenv("UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(golden, append(got, '\n'), 0o644); err != nil {
+			t.Fatalf("write golden: %v", err)
+		}
+	}
+	want, err := os.ReadFile(golden)
 	if err != nil {
 		t.Fatalf("read golden: %v", err)
 	}

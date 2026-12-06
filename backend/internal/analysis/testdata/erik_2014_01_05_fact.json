@@ -10,6 +10,7 @@
   "opp_rating": 1454,
   "plies": 22,
   "eco": "B08",
+  "opening": "Pirc Defense Classical Variation 4...Bg7",
   "clock_available": true,
   "time_trouble": false,
   "min_clock_ratio": 0.9023333333333333,
@@ -26,5 +27,5 @@
   "blown_win": false,
   "time_control": "300+2",
   "balance_at_20": 0,
-  "features_version": 2
+  "features_version": 3
 }

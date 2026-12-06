@@ -2,12 +2,16 @@ package analysis
 
 import (
 	"fmt"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/pgn"
 )
+
+var ecoCodeRE = regexp.MustCompile(`^[A-Ea-e]\d{2}$`)
 
 // FactConfig holds the deterministic feature-extraction thresholds. Zero
 // values fall back to the documented defaults.
@@ -91,8 +95,8 @@ func ExtractFact(meta GameMeta, replay pgn.Replay, cfg FactConfig) (Fact, error)
 		OwnRating:       meta.OwnRating,
 		OppRating:       meta.OppRating,
 		Plies:           len(replay.Moves),
-		ECO:             firstNonEmpty(meta.ECO, replay.Tags["ECO"]),
-		Opening:         firstNonEmpty(meta.Opening, replay.Tags["Opening"]),
+		ECO:             ecoCode(meta.ECO, replay.Tags),
+		Opening:         openingName(meta.Opening, replay.Tags),
 		Accuracy:        meta.Accuracy,
 		TimeControl:     firstNonEmpty(meta.TimeControl, replay.Tags["TimeControl"]),
 		FeaturesVersion: FeaturesVersion,
@@ -160,6 +164,10 @@ func ExtractFact(meta GameMeta, replay pgn.Replay, cfg FactConfig) (Fact, error)
 	fact.Comeback = meta.Result == Win && fact.MaxDeficit >= cfg.SwingThreshold
 	fact.BlownWin = meta.Result != Win && fact.MaxAdvantage >= cfg.SwingThreshold
 
+	// Daily chess clocks count down per move over days; a low remaining time
+	// says nothing about live time pressure. Keep clock metrics to live games
+	// so a daily-only sample cannot look permanently in time trouble.
+	isDaily := strings.EqualFold(strings.TrimSpace(meta.TimeClass), "daily")
 	base := ParseTimeControlBase(fact.TimeControl)
 	minClock := time.Duration(0)
 	clockSeen := false
@@ -175,8 +183,8 @@ func ExtractFact(meta GameMeta, replay pgn.Replay, cfg FactConfig) (Fact, error)
 			haveMin = true
 		}
 	}
-	fact.ClockAvailable = clockSeen
-	if clockSeen && base > 0 {
+	fact.ClockAvailable = clockSeen && !isDaily
+	if fact.ClockAvailable && base > 0 {
 		ratio := float64(minClock) / float64(base)
 		if ratio < 0 {
 			ratio = 0
@@ -246,4 +254,41 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// ecoCode prefers the PGN's ECO code. Chess.com's monthly JSON `eco` field is
+// an opening URL, not a code, so it is only used when it looks like a code.
+func ecoCode(metaECO string, tags map[string]string) string {
+	if code := strings.TrimSpace(tags["ECO"]); code != "" {
+		return strings.ToUpper(code)
+	}
+	metaECO = strings.TrimSpace(metaECO)
+	if ecoCodeRE.MatchString(metaECO) {
+		return strings.ToUpper(metaECO)
+	}
+	return ""
+}
+
+// openingName prefers an explicit Opening tag, then an ECOUrl slug. The slug is
+// a deterministic fallback for Chess.com PGNs that do not carry Opening.
+func openingName(metaOpening string, tags map[string]string) string {
+	if opening := strings.TrimSpace(tags["Opening"]); opening != "" {
+		return opening
+	}
+	if opening := strings.TrimSpace(metaOpening); opening != "" {
+		return opening
+	}
+	raw := strings.TrimSpace(tags["ECOUrl"])
+	if raw == "" {
+		return ""
+	}
+	if parsed, err := url.Parse(raw); err == nil && parsed.Path != "" {
+		raw = parsed.Path
+	}
+	raw = strings.TrimRight(raw, "/")
+	if idx := strings.LastIndex(raw, "/"); idx >= 0 {
+		raw = raw[idx+1:]
+	}
+	raw = strings.ReplaceAll(raw, "-", " ")
+	return strings.TrimSpace(raw)
 }
