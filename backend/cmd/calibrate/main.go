@@ -129,7 +129,7 @@ func run() error {
 			failed++
 			continue
 		}
-		if parsed.Window.GamesAnalyzed < opts.minGames {
+		if parsed.Window.GamesAnalyzed < opts.minGames || parsed.Ratings.Current <= 0 {
 			failed++
 			continue
 		}
