@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	// DefaultLLMModel is a low-cost, fast Gemini Flash-class model. Override
-	// with LLM_MODEL. The exact identifier is verified in Phase 6.
-	DefaultLLMModel = "gemini-2.5-flash"
+	// DefaultLLMModel is the low-cost Gemini Flash-Lite model selected for this
+	// project. Override with LLM_MODEL.
+	DefaultLLMModel = "gemini-3.5-flash-lite"
 
 	// DefaultUserAgentContact is deliberately a placeholder; startup rejects it
 	// so an operator must supply real contact information for upstream requests.

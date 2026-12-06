@@ -41,7 +41,7 @@ services:
       CHESSCOM_BASE_URL: ${CHESSCOM_BASE_URL:-https://api.chess.com/pub}
       CHESSCOM_USER_AGENT: ${CHESSCOM_USER_AGENT:?set CHESSCOM_USER_AGENT with contact info in .env}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-gemini-2.5-flash}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}
       LLM_DAILY_CAP: ${LLM_DAILY_CAP:-100}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3080}
       AUTO_MIGRATE: "true"
@@ -72,7 +72,7 @@ services:
       CHESSCOM_BASE_URL: ${CHESSCOM_BASE_URL:-https://api.chess.com/pub}
       CHESSCOM_USER_AGENT: ${CHESSCOM_USER_AGENT:?set CHESSCOM_USER_AGENT with contact info in .env}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-gemini-2.5-flash}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}
       LLM_DAILY_CAP: ${LLM_DAILY_CAP:-100}
       AUTO_MIGRATE: "true"
       LOG_LEVEL: ${LOG_LEVEL:-info}

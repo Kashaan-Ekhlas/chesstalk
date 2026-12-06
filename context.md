@@ -298,7 +298,7 @@ These are environment/config details, not product changes.
 | `CHESSCOM_BASE_URL` | PubAPI base | `https://api.chess.com/pub` |
 | `CHESSCOM_USER_AGENT` | Required contact UA | `chesstalk/0.1 (contact: you@example.com)` |
 | `GEMINI_API_KEY` | Optional LLM key | *(secret)* |
-| `LLM_MODEL` | Gemini model | `gemini-2.0-flash` |
+| `LLM_MODEL` | Gemini model | `gemini-3.5-flash-lite` |
 | `LLM_DAILY_CAP` | Daily LLM request cap | `100` |
 | `CORS_ORIGINS` | Allowed web origins | `http://localhost:3080` |
 | `ANALYSIS_WINDOW_MONTHS` | Months considered | `12` |
