@@ -45,10 +45,10 @@ test: ## Unit tests (no external services required)
 
 test-integration: ## Integration tests against Compose postgres + redis
 	docker compose up -d postgres redis
-	@$(LOAD_ENV) cd backend && TEST_DATABASE_URL="$${DATABASE_URL:-$(DATABASE_URL)}" TEST_REDIS_URL="$${REDIS_URL:-redis://localhost:6390/0}" $(GO) test -race -shuffle=on -tags=integration ./...
+	@$(LOAD_ENV) cd backend && TEST_DATABASE_URL="$${DATABASE_URL:-$(DATABASE_URL)}" TEST_REDIS_URL="$${REDIS_URL:-redis://localhost:6390/0}" $(GO) test -race -shuffle=on -p 1 -tags=integration ./...
 
 test-e2e: ## End-to-end analyze against the fake upstream
-	@$(LOAD_ENV) cd backend && TEST_DATABASE_URL="$${DATABASE_URL:-$(DATABASE_URL)}" TEST_REDIS_URL="$${REDIS_URL:-redis://localhost:6390/0}" $(GO) test -race -tags=integration ./internal/httpapi -run TestE2E
+	@$(LOAD_ENV) cd backend && TEST_DATABASE_URL="$${DATABASE_URL:-$(DATABASE_URL)}" TEST_REDIS_URL="$${REDIS_URL:-redis://localhost:6390/0}" $(GO) test -race -p 1 -tags=integration ./internal/httpapi -run TestE2E
 
 lint: ## golangci-lint + gofmt check
 	cd backend && $(GOLANGCI) run ./...
