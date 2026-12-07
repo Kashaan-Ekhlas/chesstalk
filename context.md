@@ -1,6 +1,6 @@
 # Chess Profile Analyzer: Project Context
 
-Last updated: 2026-12-05
+Last updated: 2026-12-07
 
 ## Overview
 
@@ -9,14 +9,16 @@ Chess.com player from the official Published-Data API and renders a collectible 
 a six-axis radar, deterministic strengths/weaknesses, an archetype, AI insights (with a
 deterministic fallback) and a streaming "Ask the Coach" chat.
 
-Current state: Phases 0-3 implemented. The repository builds and runs: Go API with stdlib router
+Current state: Phases 0-5 implemented. The repository builds and runs: Go API with stdlib router
 and middleware, Postgres migrations (goose, embedded), SQLC-generated store, Redis/Postgres
 Compose services, API/worker/web containers, CI, lint and Makefile. The PubAPI client is polite
 and live-tested; PGN replay and deterministic per-game fact extraction are implemented with
-golden, fuzz and benchmark coverage. The pure analysis engine now turns facts into metrics, six
+golden, fuzz and benchmark coverage. The pure analysis engine turns facts into metrics, six
 radar axes, ATK/DEF/MNT/OVR, tiers, archetypes and deterministic strengths/weaknesses, with a
-golden analysis fixture and 92% statement coverage. Phase 3 review and tag are pending; Phase 4
-(persistence, jobs, worker, calibration) is next.
+golden analysis fixture and 92% statement coverage. Phase 4 added persistence, the Postgres job
+queue, the worker and calibration. Phase 5 adds the Redis read-through cache (with singleflight),
+per-IP limits, refresh cooldowns and conditional no-op refresh, `GET /compare`, and a
+`worker reanalyze` rescoring pass that reuses stored facts. AI and frontend work remain.
 
 ## Architecture
 
@@ -38,7 +40,8 @@ analysis (pure, stdlib only) <── pgn (types)
 - `internal/analysis`: pure facts -> metrics -> scores -> archetype -> insights. No I/O.
 - `internal/store` (+ `internal/store/db`): repository layer over SQLC-generated pgx code.
 - `internal/cache`: Redis read-through cache, rate limiter, refresh cooldown, singleflight.
-- `internal/jobs`: Postgres job queue and worker loop; handlers for analyze/refresh.
+- `internal/jobs`: Postgres job queue and worker loop; handlers for analyze/refresh and the
+  reanalyze maintenance pass.
 - `internal/llm`: `Client` interface, Gemini implementation, fake, prompt + output validation.
 - `internal/coach`: chat orchestration and guardrails.
 - `web`: Next.js (App Router, TypeScript strict, Tailwind) with hand-rolled SVG radar.
@@ -58,6 +61,29 @@ Request flow (analyse):
   sqlc code stays in `internal/store/db`, and the migration FS is embedded from `api/db/embed.go`.
   Added `cmd/migrate` so `make migrate` and `make migrate-down` use the same embedded FS as the
   API and worker.
+- **2026-12-07 — Redis cache keys include schema, scoring and features versions.** A cached card
+  can never outlive a scoring or extraction change; `analysis:v{schema}:s{scoring}:f{features}:{user}`
+  keeps versions independent. The worker writes the completed card to the same key the API reads.
+  Cache reads fail open to Postgres; a short `:miss` marker suppresses repeated database hits but
+  is cleared on every successful write, and cache hits are checked before the marker.
+- **2026-12-07 — Strict routes fail closed when Redis is unavailable.** `analyze` and `refresh`
+  return `503 rate_limiter_unavailable` rather than run unmetered upstream or LLM work. Read
+  routes (`analysis`, `compare`) fail open. The API wires the limiter even when the startup ping
+  fails, so fail-closed is enforced per request rather than at boot.
+- **2026-12-07 — Refresh is conditional and cooldown-bound.** A refresh acquires a `SetNX`
+  cooldown, conditionally revalidates profile/stats/archives, then compares the analysed time
+  class's game URLs for months since the stored window. No new games returns `200 up_to_date`;
+  new games enqueue the normal analyze job and return `202`. A gap older than three months is
+  treated as new data without extra archive requests, so a returning player is never wrongly
+  reported current. Games from other time classes never trigger a refresh.
+- **2026-12-07 — Analysis windows reuse stored facts; reanalyze rescores without upstream.** The
+  pipeline reuses facts with the current `features_version` and extracts only missing games.
+  `worker reanalyze` rebuilds cards from stored facts within the previous window, skips players
+  whose facts predate the current extraction version, and supports `-username`, `-force` and
+  `-dry-run`. Extracted facts are appended in place; the pure scorer sorts its own copy.
+- **2026-12-07 — Read-through loads use `singleflight`.** Concurrent misses for one key share a
+  single Postgres read with an independent 15s deadline, so a disconnect does not fail the other
+  callers.
 - **2026-12-05 — Go module `github.com/Kashaan-Ekhlas/chesstalk`.** Stable import prefix for
   internal packages; repository has no remote yet.
 - **2026-12-05 — Postgres-backed job queue, no broker.** Simplest reliable option for a single
@@ -261,7 +287,21 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
   bounds above. Verified locally: worker analysed `erik` (99 daily games) and the API served the
   stored card/radar/metrics. CodeRabbit reviewed the phase (base `phase-3-complete`) and reported
   0 findings. Tagged `phase-4-complete`.
-- [ ] Phase 5 — Redis, refresh, compare
+- [x] Phase 5 — Redis, refresh, compare. Implemented: Redis-backed read-through analysis cache
+  keyed by schema/scoring/features/user with a short negative marker and singleflight misses;
+  atomic fixed-window per-IP limiting (strict `analyze`/`refresh` fail closed, reads fail open);
+  per-player `SetNX` refresh cooldown; conditional refresh that revalidates profile/stats/archives
+  and compares the analysed time class only, returning `200 up_to_date` or `202` with a job;
+  `GET /api/v1/compare?a=&b=` returning both current documents or `409` naming the missing side;
+  response metadata `stale` and `can_refresh_at`; stored-fact reuse in the pipeline (only missing
+  games are extracted); and `worker reanalyze` with `-username`/`-force`/`-dry-run`. Gate: unit
+  tests cover cache hit/miss/fail-open, singleflight coalescing, strict fail-closed limits,
+  cooldown and release-on-error, no-op refresh, time-class filtering, old-window refresh, compare
+  missing side, fact reuse, stale-feature re-extraction and reanalyze outcomes; integration tests
+  cover Redis cache/limiter/cooldown. `make test`, `make lint`, `make vet` and `make sqlc-check`
+  are clean. Local e2e: refresh returned `202`, a second call `429` with `can_refresh_at`, the
+  worker completed the job, and compare returned `409 {"missing":["b"]}` for an unknown side.
+  Tagged `phase-5-complete`.
 - [ ] Phase 6 — AI
 - [ ] Phase 7 — Frontend
 - [ ] Phase 8 — Hardening and demo
@@ -375,6 +415,8 @@ These are environment/config details, not product changes.
 | `CORS_ORIGINS` | Allowed web origins | `http://localhost:3080` |
 | `ANALYSIS_WINDOW_MONTHS` | Months considered | `12` |
 | `ANALYSIS_MAX_GAMES` | Game cap | `3000` |
+| `ANALYSIS_CACHE_TTL` | Redis analysis cache lifetime | `6h` |
+| `ANALYSIS_STALE_AFTER` | Age before `stale: true` | `24h` |
 | `REFRESH_COOLDOWN` | Per-player refresh cooldown | `1h` |
 | `RATE_LIMIT_*` | Per-IP limits | defaults |
 | `LOG_LEVEL` | slog level | `info` |
@@ -389,8 +431,9 @@ Never put real secrets in this file.
 
 ## Known Issues / Tech Debt
 
-- Phase 3 review/tag only; jobs, AI and the real UI are still ahead. Calibration bounds are
-  provisional design values until the Phase 4 pass.
+- Phase 6 (AI), Phase 7 (frontend) and Phase 8 (hardening/demo) remain. The per-IP limiter keys
+  on `RemoteAddr`; if a reverse proxy is added in front of the API, configure it to preserve
+  client addresses or extend `clientIP` to trust a configured proxy header.
 - `web/tsconfig.tsbuildinfo` was generated during early builds and is currently tracked; remove
   it from the index and ignore generated TS build info in the frontend phase.
 
