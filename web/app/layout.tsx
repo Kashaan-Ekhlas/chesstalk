@@ -87,10 +87,6 @@ export default function RootLayout({
               </a>
               . Not affiliated with Chess.com.
             </p>
-            <p>
-              Scores are heuristics for insight and fun, not engine-grade
-              evaluations.
-            </p>
           </div>
         </footer>
       </body>

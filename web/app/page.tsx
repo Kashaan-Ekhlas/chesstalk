@@ -11,9 +11,7 @@ export default function HomePage() {
           Collect your Chess.com player card
         </h1>
         <p className="mt-4 text-lg text-egghead-dim">
-          Search a public username. We analyse real games and deal you a card
-          with OVR, ATK, DEF, MNT, a radar, honest strengths and weaknesses, and
-          a coach who knows the numbers.
+          Search a public username. Analyse profiles and get yourself some cool cards.
         </p>
         <form action="/player" className="mt-8 flex flex-col gap-3 sm:flex-row">
           <label htmlFor="username" className="sr-only">
@@ -37,8 +35,7 @@ export default function HomePage() {
           </button>
         </form>
         <p className="mt-4 text-sm text-egghead-dim">
-          No login. Public data only. Scores are heuristics, not engine
-          analysis.
+          No login required. Public data is used for analysis
         </p>
       </section>
       <section
