@@ -1,8 +1,10 @@
-// Command worker runs asynchronous analysis jobs from the Postgres queue.
+// Command worker runs asynchronous analysis jobs from the Postgres queue. It
+// also hosts maintenance subcommands such as reanalyze.
 package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log/slog"
 	"os"
@@ -26,6 +28,18 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "reanalyze":
+			return runReanalyze(os.Args[2:])
+		default:
+			return fmt.Errorf("unknown subcommand %q (try: reanalyze)", os.Args[1])
+		}
+	}
+	return runWorker()
+}
+
+func runWorker() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
@@ -61,7 +75,8 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("create scorer: %w", err)
 	}
-	pipeline := jobs.NewPipeline(cfg, st, client, scorer, log, nil)
+	cacheWriter := openAnalysisCache(ctx, cfg, log)
+	pipeline := jobs.NewPipeline(cfg, st, client, scorer, log, nil, cacheWriter)
 	worker := jobs.NewWorker(cfg, st, map[string]jobs.Handler{
 		jobs.KindAnalyze: jobs.NewAnalyzeHandler(pipeline),
 	}, log)
@@ -75,4 +90,72 @@ func run() error {
 	}
 	log.Info("worker stopped")
 	return nil
+}
+
+func runReanalyze(args []string) error {
+	flags := flag.NewFlagSet("reanalyze", flag.ContinueOnError)
+	username := flags.String("username", "", "only rescore this username")
+	force := flags.Bool("force", false, "rescore even when versions already match")
+	dryRun := flags.Bool("dry-run", false, "report what would be rescored without writing")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	log := logging.New(cfg.LogLvl)
+	slog.SetDefault(log)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if cfg.AutoMigrate {
+		if err := store.Migrate(ctx, cfg.DatabaseURL); err != nil {
+			return fmt.Errorf("migrate database: %w", err)
+		}
+	}
+	st, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	scorer, err := analysis.DefaultScorer()
+	if err != nil {
+		return fmt.Errorf("create scorer: %w", err)
+	}
+	reanalyzer := jobs.NewReanalyzer(st, scorer, log, openAnalysisCache(ctx, cfg, log), nil)
+	summary, err := reanalyzer.Run(ctx, jobs.ReanalyzeOptions{
+		Username: *username,
+		Force:    *force,
+		DryRun:   *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("reanalyze: players=%d rescored=%d current=%d stale=%d no_facts=%d failed=%d dry_run=%v elapsed=%dms\n",
+		summary.Players, summary.Rescored, summary.Current, summary.Stale,
+		summary.NoFacts, summary.Failed, summary.DryRun, summary.ElapsedMS)
+	if summary.Failed > 0 {
+		return fmt.Errorf("%d player(s) failed; see logs", summary.Failed)
+	}
+	return nil
+}
+
+// openAnalysisCache returns a cache writer, or nil when Redis is unavailable.
+// The product must keep working without Redis; the API then falls back to
+// Postgres for reads.
+func openAnalysisCache(ctx context.Context, cfg config.Config, log *slog.Logger) jobs.AnalysisCacheWriter {
+	r, err := cache.OpenRedis(cfg.RedisURL)
+	if err != nil {
+		log.WarnContext(ctx, "redis disabled for analysis cache", slog.Any("error", err))
+		return nil
+	}
+	if err := r.Ping(ctx); err != nil {
+		log.WarnContext(ctx, "redis unavailable; analysis cache disabled", slog.Any("error", err))
+		_ = r.Close()
+		return nil
+	}
+	return cache.NewAnalyses(r, cfg.CacheTTL)
 }

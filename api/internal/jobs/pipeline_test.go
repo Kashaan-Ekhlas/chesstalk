@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -87,6 +89,7 @@ type fakeRepo struct {
 	facts    []analysis.Fact
 	analysis store.AnalysisInput
 	upserts  int
+	upserted int
 }
 
 func (f *fakeRepo) UpsertPlayer(_ context.Context, in store.PlayerInput) (store.Player, error) {
@@ -107,8 +110,32 @@ func (f *fakeRepo) UpsertFacts(_ context.Context, playerID int64, facts []analys
 		return fmt.Errorf("player id = %d", playerID)
 	}
 	f.upserts++
-	f.facts = append([]analysis.Fact(nil), facts...)
+	f.upserted += len(facts)
+	byURL := make(map[string]analysis.Fact, len(f.facts)+len(facts))
+	for _, fact := range f.facts {
+		byURL[fact.GameURL] = fact
+	}
+	for _, fact := range facts {
+		byURL[fact.GameURL] = fact
+	}
+	merged := make([]analysis.Fact, 0, len(byURL))
+	for _, fact := range byURL {
+		merged = append(merged, fact)
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		if merged[i].EndTime.Equal(merged[j].EndTime) {
+			return merged[i].GameURL < merged[j].GameURL
+		}
+		return merged[i].EndTime.Before(merged[j].EndTime)
+	})
+	f.facts = merged
 	return nil
+}
+
+func (f *fakeRepo) ListFacts(context.Context, int64, string) ([]analysis.Fact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]analysis.Fact(nil), f.facts...), nil
 }
 
 func (f *fakeRepo) InsertAnalysis(_ context.Context, in store.AnalysisInput) (store.AnalysisRecord, error) {
@@ -245,6 +272,71 @@ func TestPipelineAnalyze(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("progress phases %q missing %q", joined, want)
 		}
+	}
+}
+
+func TestPipelineReusesStoredFacts(t *testing.T) {
+	p, _, repo := pipelineFixture()
+	repo.facts = []analysis.Fact{{
+		GameURL: "https://c/blitz-win", EndTime: time.Unix(100, 0).UTC(),
+		TimeClass: "blitz", FeaturesVersion: analysis.FeaturesVersion,
+	}}
+	result, err := p.Analyze(context.Background(), "erik", nil)
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if result.Games != 2 {
+		t.Errorf("games = %d, want 2", result.Games)
+	}
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	if repo.upserted != 1 {
+		t.Errorf("upserted facts = %d, want 1 (only the new game)", repo.upserted)
+	}
+	if len(repo.facts) != 2 {
+		t.Errorf("stored facts = %d, want 2", len(repo.facts))
+	}
+}
+
+func TestPipelineReextractsStaleFeaturesVersion(t *testing.T) {
+	p, _, repo := pipelineFixture()
+	repo.facts = []analysis.Fact{{
+		GameURL: "https://c/blitz-win", EndTime: time.Unix(100, 0).UTC(),
+		TimeClass: "blitz", FeaturesVersion: analysis.FeaturesVersion - 1,
+	}}
+	if _, err := p.Analyze(context.Background(), "erik", nil); err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	if repo.upserted != 2 {
+		t.Errorf("upserted facts = %d, want both games re-extracted", repo.upserted)
+	}
+}
+
+type captureCache struct {
+	key  string
+	body []byte
+}
+
+func (c *captureCache) Set(_ context.Context, key string, body []byte) error {
+	c.key = key
+	c.body = append([]byte(nil), body...)
+	return nil
+}
+
+func TestPipelineWritesAnalysisCache(t *testing.T) {
+	p, _, _ := pipelineFixture()
+	cacheWriter := &captureCache{}
+	p.cache = cacheWriter
+	if _, err := p.Analyze(context.Background(), "erik", nil); err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if cacheWriter.key == "" || len(cacheWriter.body) == 0 {
+		t.Fatalf("cache write = key %q body %d bytes", cacheWriter.key, len(cacheWriter.body))
+	}
+	if !strings.Contains(cacheWriter.key, "analysis:v1:s"+strconv.Itoa(analysis.ScoringVersion)+":f") {
+		t.Errorf("cache key = %q", cacheWriter.key)
 	}
 }
 

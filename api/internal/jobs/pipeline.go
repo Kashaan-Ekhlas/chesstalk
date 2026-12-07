@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/analysis"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/chesscom"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/pgn"
@@ -47,8 +48,14 @@ type Upstream interface {
 // store.Store satisfies it; tests use a small in-memory fake.
 type Repository interface {
 	UpsertPlayer(ctx context.Context, in store.PlayerInput) (store.Player, error)
+	ListFacts(ctx context.Context, playerID int64, timeClass string) ([]analysis.Fact, error)
 	UpsertFacts(ctx context.Context, playerID int64, facts []analysis.Fact) error
 	InsertAnalysis(ctx context.Context, in store.AnalysisInput) (store.AnalysisRecord, error)
+}
+
+// AnalysisCacheWriter stores a completed analysis for read-through serving.
+type AnalysisCacheWriter interface {
+	Set(ctx context.Context, key string, body []byte) error
 }
 
 // Progress is the job progress document surfaced to polling clients.
@@ -85,24 +92,30 @@ type Pipeline struct {
 	factCfg analysis.FactConfig
 	log     *slog.Logger
 	now     func() time.Time
+	cache   AnalysisCacheWriter
 	// runMu serialises whole analyses. Upstream politeness requires one
 	// in-flight request per process, and keeping the pipeline itself single
 	// flight also bounds CPU use and avoids overlapping writes for one player.
 	runMu sync.Mutex
 }
 
-// NewPipeline wires the deterministic analysis pipeline.
-func NewPipeline(cfg config.Config, repo Repository, up Upstream, scorer *analysis.Scorer, log *slog.Logger, now func() time.Time) *Pipeline {
+// NewPipeline wires the deterministic analysis pipeline. An optional cache
+// writer receives the serialised analysis after a successful run.
+func NewPipeline(cfg config.Config, repo Repository, up Upstream, scorer *analysis.Scorer, log *slog.Logger, now func() time.Time, caches ...AnalysisCacheWriter) *Pipeline {
 	if log == nil {
 		log = slog.Default()
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return &Pipeline{
+	p := &Pipeline{
 		cfg: cfg, repo: repo, up: up, scorer: scorer,
 		factCfg: analysis.DefaultFactConfig(), log: log, now: now,
 	}
+	if len(caches) > 0 {
+		p.cache = caches[0]
+	}
+	return p
 }
 
 // Analyze runs one complete analysis. Upstream requests stay serial because
@@ -169,21 +182,33 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 			primaryGames = append(primaryGames, filtered[i])
 		}
 	}
+
+	// Reuse facts that are already stored for the current extraction version.
+	// A refresh therefore only parses new games, and a feature-version bump
+	// naturally re-extracts everything. A read failure is an optimisation loss,
+	// not a correctness problem, so fall back to extracting all games.
+	reused, missing := p.reusableFacts(ctx, playerRecord.ID, primary, primaryGames)
 	report(Progress{
 		Phase: "facts", MonthsDone: months, MonthsTotal: months,
-		GamesTotal: len(primaryGames), Message: "extracting facts",
+		GamesTotal: len(primaryGames), GamesProcessed: len(reused),
+		Message: "extracting facts",
 	})
 
-	facts, err := p.extractFacts(ctx, canonical, primaryGames, func(update Progress) {
+	extracted, err := p.extractFacts(ctx, canonical, missing, func(update Progress) {
 		// Keep month counters visible while facts are extracted so progress does
 		// not appear to fall back to zero between phases.
 		update.MonthsDone = months
 		update.MonthsTotal = months
+		update.GamesTotal = len(primaryGames)
+		update.GamesProcessed += len(reused)
 		report(update)
 	})
 	if err != nil {
 		return AnalyzeResult{}, err
 	}
+	facts := make([]analysis.Fact, 0, len(reused)+len(extracted))
+	facts = append(facts, reused...)
+	facts = append(facts, extracted...)
 	if len(facts) == 0 {
 		return AnalyzeResult{}, fmt.Errorf("%w for %q", ErrNoGames, canonical)
 	}
@@ -193,8 +218,10 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 		GamesTotal: len(primaryGames), GamesProcessed: len(facts),
 		Message: "saving facts",
 	})
-	if err := p.repo.UpsertFacts(ctx, playerRecord.ID, facts); err != nil {
-		return AnalyzeResult{}, err
+	if len(extracted) > 0 {
+		if err := p.repo.UpsertFacts(ctx, playerRecord.ID, extracted); err != nil {
+			return AnalyzeResult{}, err
+		}
 	}
 
 	asOf := p.now().UTC()
@@ -247,6 +274,13 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 	})
 	if err != nil {
 		return AnalyzeResult{}, err
+	}
+	if p.cache != nil {
+		key := cache.AnalysisKey(result.SchemaVersion, result.ScoringVersion,
+			analysis.FeaturesVersion, playerRecord.Username)
+		if err := p.cache.Set(ctx, key, resultJSON); err != nil {
+			p.log.WarnContext(ctx, "write analysis cache", slog.Any("error", err))
+		}
 	}
 
 	report(Progress{
@@ -343,6 +377,30 @@ func (p *Pipeline) fetchGames(ctx context.Context, username string, archives []s
 		return nil, fetchedMonths, fmt.Errorf("%w for %q", ErrNoGames, username)
 	}
 	return games, fetchedMonths, nil
+}
+
+func (p *Pipeline) reusableFacts(ctx context.Context, playerID int64, timeClass string, games []chesscom.Game) ([]analysis.Fact, []chesscom.Game) {
+	stored, err := p.repo.ListFacts(ctx, playerID, timeClass)
+	if err != nil {
+		p.log.WarnContext(ctx, "list stored facts; extracting fresh", slog.Any("error", err))
+		return nil, games
+	}
+	byURL := make(map[string]analysis.Fact, len(stored))
+	for i := range stored {
+		if stored[i].FeaturesVersion == analysis.FeaturesVersion {
+			byURL[stored[i].GameURL] = stored[i]
+		}
+	}
+	reused := make([]analysis.Fact, 0, len(games))
+	missing := make([]chesscom.Game, 0, len(games))
+	for i := range games {
+		if fact, ok := byURL[games[i].URL]; ok {
+			reused = append(reused, fact)
+			continue
+		}
+		missing = append(missing, games[i])
+	}
+	return reused, missing
 }
 
 func (p *Pipeline) extractFacts(ctx context.Context, username string, games []chesscom.Game, progress ProgressFunc) ([]analysis.Fact, error) {

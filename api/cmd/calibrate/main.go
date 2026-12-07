@@ -230,6 +230,10 @@ func (c *captureRepo) UpsertPlayer(_ context.Context, in store.PlayerInput) (sto
 
 func (c *captureRepo) UpsertFacts(context.Context, int64, []analysis.Fact) error { return nil }
 
+func (c *captureRepo) ListFacts(context.Context, int64, string) ([]analysis.Fact, error) {
+	return nil, nil
+}
+
 func (c *captureRepo) InsertAnalysis(_ context.Context, in store.AnalysisInput) (store.AnalysisRecord, error) {
 	c.lastResult = append([]byte(nil), in.Result...)
 	return store.AnalysisRecord{ID: 1}, nil
