@@ -259,7 +259,8 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
   `POST /players/{u}/analyze`, `GET /jobs/{id}`, `GET /players/{u}/analysis`. `make calibrate`
   plus the offline `-from-json` replay produced `reports/calibration.md`/`.json` and the version 2
   bounds above. Verified locally: worker analysed `erik` (99 daily games) and the API served the
-  stored card/radar/metrics.
+  stored card/radar/metrics. CodeRabbit reviewed the phase (base `phase-3-complete`) and reported
+  0 findings. Tagged `phase-4-complete`.
 - [ ] Phase 5 — Redis, refresh, compare
 - [ ] Phase 6 — AI
 - [ ] Phase 7 — Frontend
@@ -269,6 +270,12 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
 Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
+
+### 2026-12-07 — Phase 4 CodeRabbit round (base `phase-3-complete`, 0 findings)
+
+The review covered the pipeline, worker, queue, handlers, calibration command, migration split and
+the `backend/` -> `api/` restructure. No findings were reported; `go test -race`, `go vet`,
+`golangci-lint`, `sqlc` drift and migration up/down were re-run clean after the move.
 
 ### 2026-12-06 — Phase 3 CodeRabbit round (base `phase-2-complete`, 16 findings)
 
