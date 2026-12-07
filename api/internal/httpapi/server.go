@@ -119,13 +119,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/compare", s.compare)
 
 	h := envelopeRoutingErrors(mux)
+	h = s.rateLimitPOST(h)
 	h = timeoutMiddleware(30*time.Second, h)
 	h = securityHeaders(h)
 	h = cors(s.cfg.CORSOrigins, h)
 	h = accessLog(s.log, h)
 	h = recoverPanic(s.log, h)
 	h = requestID(h)
-	h = s.rateLimitPOST(h)
 	return h
 }
 
