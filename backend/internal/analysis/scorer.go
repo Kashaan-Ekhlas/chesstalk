@@ -66,12 +66,38 @@ func (s *Scorer) Analyze(in Input) (PlayerAnalysis, error) {
 	})
 
 	metrics := computeMetrics(facts, s.cfg)
+	card, radar := s.score(metrics, in.Ratings.Current, len(facts))
+
+	return PlayerAnalysis{
+		SchemaVersion:  SchemaVersion,
+		ScoringVersion: s.cfg.Version,
+		Player:         in.Player,
+		Window:         buildWindow(in, facts),
+		AsOf:           in.AsOf.UTC().Format(time.RFC3339),
+		DataThrough:    latestEndTime(facts).Format(time.RFC3339),
+		Confidence:     s.confidence(len(facts)),
+		Card:           card,
+		Radar:          radar,
+		Metrics:        metrics,
+		Ratings:        in.Ratings,
+		Insights:       nil,
+	}, nil
+}
+
+// Rescore recomputes the card and radar from metrics produced by an earlier
+// analysis. Calibration uses it to evaluate new bounds over the same sample
+// without fetching games again. Metrics are bound-independent.
+func (s *Scorer) Rescore(metrics map[string]Metric, rating, games int) (Card, []RadarAxis) {
+	return s.score(metrics, rating, games)
+}
+
+func (s *Scorer) score(metrics map[string]Metric, rating, games int) (Card, []RadarAxis) {
 	axes := s.computeAxes(metrics)
 	atk := axisValue(axes["attack"])
 	def := axisValue(axes["defence"])
 	conversion, conversionOK := s.conversionScore(metrics)
 	mnt, mntOK := s.mntScore(axes, conversion, conversionOK)
-	ratingScore, ratingOK := s.ratingScore(in.Ratings.Current)
+	ratingScore, ratingOK := s.ratingScore(rating)
 	ovr := s.overallScore(ratingScore, ratingOK, axes, mnt, mntOK)
 
 	strength := s.strength(metrics)
@@ -85,25 +111,11 @@ func (s *Scorer) Analyze(in Input) (PlayerAnalysis, error) {
 		Weakness:  s.weakness(metrics, strength),
 		Archetype: "pawn",
 	}
-	card.Archetype, card.SecondaryArchetype, card.Provisional = s.archetype(ovr, axes, len(facts))
-	if len(facts) < s.cfg.ProvisionalBelow {
+	card.Archetype, card.SecondaryArchetype, card.Provisional = s.archetype(ovr, axes, games)
+	if games < s.cfg.ProvisionalBelow {
 		card.Provisional = true
 	}
-
-	return PlayerAnalysis{
-		SchemaVersion:  SchemaVersion,
-		ScoringVersion: s.cfg.Version,
-		Player:         in.Player,
-		Window:         buildWindow(in, facts),
-		AsOf:           in.AsOf.UTC().Format(time.RFC3339),
-		DataThrough:    latestEndTime(facts).Format(time.RFC3339),
-		Confidence:     s.confidence(len(facts)),
-		Card:           card,
-		Radar:          radarAxes(axes),
-		Metrics:        metrics,
-		Ratings:        in.Ratings,
-		Insights:       nil,
-	}, nil
+	return card, radarAxes(axes)
 }
 
 func (s *Scorer) computeAxes(metrics map[string]Metric) map[string]axisOutcome {

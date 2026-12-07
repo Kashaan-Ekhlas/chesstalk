@@ -33,6 +33,7 @@ type options struct {
 	out       string
 	jsonOut   string
 	fromJSON  string
+	rescore   bool
 	countries string
 	titles    string
 	delay     time.Duration
@@ -60,6 +61,7 @@ func run() error {
 	flag.DurationVar(&opts.delay, "delay", 200*time.Millisecond, "pause between players")
 	flag.DurationVar(&opts.timeout, "timeout", 45*time.Minute, "overall deadline")
 	flag.StringVar(&opts.fromJSON, "from-json", "", "rebuild reports from a previous calibration JSON without fetching")
+	flag.BoolVar(&opts.rescore, "rescore", false, "with -from-json, recompute cards with the current scoring rules")
 	flag.Parse()
 
 	scorer, err := analysis.DefaultScorer()
@@ -67,7 +69,7 @@ func run() error {
 		return err
 	}
 	if opts.fromJSON != "" {
-		return replay(opts, scorer.Config())
+		return replay(opts, scorer)
 	}
 
 	userAgent := strings.TrimSpace(os.Getenv("CHESSCOM_USER_AGENT"))
@@ -168,8 +170,9 @@ func run() error {
 
 // replay rebuilds both reports from a previously captured calibration JSON.
 // It never touches the network, so bounds can be refined without another
-// sampling pass.
-func replay(opts options, cfg analysis.ScorerConfig) error {
+// sampling pass. With rescore, the stored metrics are run through the current
+// scoring rules to verify the tuned bounds on the identical sample.
+func replay(opts options, scorer *analysis.Scorer) error {
 	data, err := os.ReadFile(opts.fromJSON)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", opts.fromJSON, err)
@@ -182,6 +185,22 @@ func replay(opts options, cfg analysis.ScorerConfig) error {
 		return fmt.Errorf("%s contains no samples", opts.fromJSON)
 	}
 	sort.Slice(rep.Samples, func(i, j int) bool { return rep.Samples[i].Username < rep.Samples[j].Username })
+	if opts.rescore {
+		for i := range rep.Samples {
+			s := &rep.Samples[i]
+			card, radar := scorer.Rescore(s.Metrics, s.Rating, s.Games)
+			s.OVR, s.ATK, s.DEF, s.MNT = card.OVR, card.ATK, card.DEF, card.MNT
+			s.Tier, s.Archetype = card.Tier, card.Archetype
+			s.Axes = make(map[string]int, len(radar))
+			for _, axis := range radar {
+				s.Axes[axis.Axis] = axis.Value
+			}
+		}
+	}
+	cfg := scorer.Config()
+	rep.RebuiltAt = time.Now().UTC().Format(time.RFC3339)
+	rep.Rescored = opts.rescore
+	rep.aggregate()
 	rep.Components = componentStatsFor(rep.Samples, cfg)
 	rep.Insights = insightStatsFor(rep.Samples, cfg)
 	if err := writeReport(opts.out, rep); err != nil {
@@ -192,7 +211,8 @@ func replay(opts options, cfg analysis.ScorerConfig) error {
 			return err
 		}
 	}
-	fmt.Printf("rebuilt %s from %s (%d samples, no network)\n", opts.out, opts.fromJSON, len(rep.Samples))
+	fmt.Printf("rebuilt %s from %s (%d samples, rescore=%v, no network)\n",
+		opts.out, opts.fromJSON, len(rep.Samples), opts.rescore)
 	return nil
 }
 
@@ -358,6 +378,8 @@ type report struct {
 	Attempted    int              `json:"attempted"`
 	Failed       int              `json:"failed"`
 	SampleCount  int              `json:"sample_count"`
+	RebuiltAt    string           `json:"rebuilt_at,omitempty"`
+	Rescored     bool             `json:"rescored,omitempty"`
 	Bands        []bandStats      `json:"bands"`
 	Correlation  float64          `json:"rating_ovr_correlation"`
 	Monotonic    bool             `json:"ovr_monotonic_by_band"`
@@ -384,10 +406,23 @@ func buildReport(samples []sample, cfg analysis.ScorerConfig, opts options, cand
 	rep := report{
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		Seed:        opts.seed, WindowMonths: opts.window, MaxGames: opts.maxGames, MinGames: opts.minGames,
-		Candidates: candidates, Attempted: attempted, Failed: failed, SampleCount: len(samples),
-		Tiers: make(map[string]int), Archetypes: make(map[string]int),
+		Candidates: candidates, Attempted: attempted, Failed: failed,
 		Samples: samples,
 	}
+	rep.aggregate()
+	rep.Components = componentStatsFor(samples, cfg)
+	rep.Insights = insightStatsFor(samples, cfg)
+	return rep
+}
+
+// aggregate recomputes every sample-derived statistic. It is shared by the
+// live pass and the offline replay so both report exactly the same metrics.
+func (rep *report) aggregate() {
+	samples := rep.Samples
+	rep.SampleCount = len(samples)
+	rep.Bands = nil
+	rep.Tiers = make(map[string]int)
+	rep.Archetypes = make(map[string]int)
 	ratings := make([]float64, 0, len(samples))
 	ovrs := make([]float64, 0, len(samples))
 	for _, s := range samples {
@@ -432,10 +467,6 @@ func buildReport(samples []sample, cfg analysis.ScorerConfig, opts options, cand
 		}
 		rep.Bands = append(rep.Bands, stat)
 	}
-
-	rep.Components = componentStatsFor(samples, cfg)
-	rep.Insights = insightStatsFor(samples, cfg)
-	return rep
 }
 
 // metricValues returns the values of one metric for samples that meet minN.
@@ -587,6 +618,13 @@ func writeReport(path string, rep report) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Scoring Calibration\n\n")
 	fmt.Fprintf(&b, "Generated: %s  \n", rep.GeneratedAt)
+	if rep.RebuiltAt != "" {
+		fmt.Fprintf(&b, "Rebuilt: %s from the captured sample", rep.RebuiltAt)
+		if rep.Rescored {
+			fmt.Fprintf(&b, ", rescored with the current `scoring.json`")
+		}
+		fmt.Fprintf(&b, "  \n")
+	}
 	fmt.Fprintf(&b, "Command: `go run ./cmd/calibrate -seed %d -window %d -max-games %d -min-games %d`\n\n",
 		rep.Seed, rep.WindowMonths, rep.MaxGames, rep.MinGames)
 	fmt.Fprintf(&b, "Sampled from Chess.com leaderboards, titled lists and country player lists.\n")

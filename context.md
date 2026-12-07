@@ -132,7 +132,9 @@ Postgres, goose migrations, append-only analyses.
   avatar/country/title/status/joined/fetched timestamps.
 - `upstream_cache`: URL primary key, etag, last_modified, body, checked_at.
 - `game_facts`: unique `(player_id, game_url)`, player_id + end_time index, compact per-game
-  JSON-free facts including `balance_at_20`, `features_version` (now 2). No PGNs stored.
+  JSON-free facts including `balance_at_20`, `features_version` (now 3). No PGNs stored.
+  Features version 3 excludes daily-game clocks from live time-pressure metrics. Stored facts
+  are recomputed for the current feature version when an analysis is refreshed.
 - `analyses`: append-only; player_id, schema/scoring/features versions, window JSONB, as_of,
   data_through, result JSONB, insights JSONB, llm model/prompt version, created_at; index for
   latest-per-player.
@@ -144,8 +146,10 @@ Postgres, goose migrations, append-only analyses.
 ## Scoring
 
 Pure `internal/analysis`, all thresholds/weights in embedded `scoring.json` and versioned by
-`scoring_version` (starts at 1). The engine performs no I/O and never reads the clock: `Analyze`
-takes an explicit `AsOf`, sorts facts deterministically, and returns a `PlayerAnalysis`.
+`scoring_version` (now 2, after calibration). The engine performs no I/O and never reads the clock:
+`Analyze` takes an explicit `AsOf`, sorts facts deterministically, and returns a `PlayerAnalysis`.
+Every scalar uses `math.Round` toward half-away-from-zero, so results are reproducible across
+platforms; `Rescore` reuses stored metrics so calibration can rebuild cards without new facts.
 
 Metric set (each `{value, n}`): win/draw/loss rates; score; score as white/black; score against
 higher-rated opponents; approximate performance rating; mate-win share; quick-win share;
@@ -183,6 +187,27 @@ Benchmarks on this machine: `BenchmarkExtractFact` 352 ns/op, 16 B/op, 2 allocs/
 
 Calibration results and exact Phase 4 bounds are recorded here once the calibration pass runs.
 
+### 2026-12-06 calibration (150 players, scoring version 2)
+
+Command: `go run ./cmd/calibrate -seed 20261206 -window 6 -max-games 300 -min-games 30`,
+sampling from leaderboards, titled lists and country player lists. 5076 candidates discovered,
+231 attempted, 81 skipped (inactive, too few games, upstream errors), 150 analysed.
+
+- Bands and mean OVR: `<800` 26.7 (n=89), `800-1199` 37.1 (18), `1200-1599` 44.4 (9),
+  `1600-1999` 56.8 (4), `2000-2399` 64.9 (7), `2400+` 73.1 (23). OVR is monotonic
+  non-decreasing across populated bands; Pearson rating/OVR correlation 0.974.
+- OVR p05/p50/p95: 19 / 32 / 76. Mean ATK falls with rating (50.8 to 30.6) because the sampled
+  low bands are largely blitz/bullet players while titled players skew quieter; DEF rises from
+  40.3 to 74.9. This is recorded for transparency, not hidden.
+- Every axis component `[lo, hi]` and insight-rule bound was replaced with the observed 5th/95th
+  percentile from the run, clamped to sane domains (e.g. rates stay in `[0,1]`, aggression index
+  is a 2.69–5.24 window). `scoring.json` version and `ScoringVersion` moved 1 -> 2; the golden
+  analysis fixture was regenerated and only `scoring_version` changed.
+- Offline verification: `go run ./cmd/calibrate -from-json reports/calibration.json -rescore`
+  reproduces the same 150 cards with no network. Test asserts `Rescore` equals `Analyze`.
+- Report: `reports/calibration.md`; raw samples and statistics: `reports/calibration.json`.
+  The rescore is marked `rescored: true` and carries `rebuilt_at`.
+
 ## AI
 
 - `llm.Client` with `Complete` and `Stream`; Gemini REST client and a deterministic fake.
@@ -208,12 +233,28 @@ Calibration results and exact Phase 4 bounds are recorded here once the calibrat
   `BenchmarkExtractFact` 344 ns/op, 8 B/op, 1 alloc/op (pre-`balance_at_20`). CodeRabbit found
   4 issues; the three PGN issues are fixed in `848a848`, and the fact-config finding was resolved
   with the Phase 3 embedded configuration. Tagged `phase-2-complete` on `848a848`.
-- [~] Phase 3 — Analysis engine. Implemented: metrics, normalisation, shrinkage, composites,
+- [x] Phase 3 — Analysis engine. Implemented: metrics, normalisation, shrinkage, composites,
   archetypes, tiers, strength/weakness selection, embedded `scoring.json`, versioned contract,
   `balance_at_20` fact/schema change. Gate evidence: 92.5% statement coverage, exhaustive
   table-driven and golden tests, determinism and immutability tests, `go test -race` and lint
-  clean. CodeRabbit review and tag pending.
-- [ ] Phase 4 — Persistence, jobs, worker, calibration
+  clean. CodeRabbit found 16 issues (5 major, 11 minor) — all fixed: daily time class resolved
+  from the fact, consistent swing threshold for comeback/blown-win eligibility and outcomes,
+  time-trouble rate counts only measured clock ratios, explicit embedded-config init without a
+  package-init panic, PGN ECO validated, `openings` collection slug rejected, weighted-score
+  overflow bounded, `NewScorer` deep-copies its config, parity ply fixed at 20, deterministic
+  tie-break, out-of-session and JSON-error tests, unknown metric names rejected, session-gap
+  overflow bounded, performance-rating clamp moved into `scoring.json`, and feature-version docs
+  updated. Tagged `phase-3-complete` on `3cf946e`.
+- [x] Phase 4 — Persistence, jobs, worker, calibration. Migration 0002 adds `game_facts` and the
+  job queue with a partial unique dedupe index; `EnqueueJob` is atomic (`ON CONFLICT ... DO
+  UPDATE ... RETURNING`) with a bounded race-free fallback. Pipeline selects the analysis window,
+  reuses fresh stored facts, fetches missing months serially, extracts facts, scores, stores an
+  append-only analysis and updates progress. Worker claims with `FOR UPDATE SKIP LOCKED`,
+  heartbeats, retries with backoff and fails stale jobs via a reaper. API exposes
+  `POST /players/{u}/analyze`, `GET /jobs/{id}`, `GET /players/{u}/analysis`. `make calibrate`
+  plus the offline `-from-json` replay produced `reports/calibration.md`/`.json` and the version 2
+  bounds above. Verified locally: worker analysed `erik` (99 daily games) and the API served the
+  stored card/radar/metrics.
 - [ ] Phase 5 — Redis, refresh, compare
 - [ ] Phase 6 — AI
 - [ ] Phase 7 — Frontend
@@ -223,6 +264,25 @@ Calibration results and exact Phase 4 bounds are recorded here once the calibrat
 Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
+
+### 2026-12-06 — Phase 3 CodeRabbit round (base `phase-2-complete`, 16 findings)
+
+All accepted and fixed; no disagreements or deferrals.
+
+- **Major:** daily games were delimited by upstream metadata only, so a PGN tag could still feed
+  day-scale clocks into time metrics -> the resolved `fact.TimeClass` is used. Comeback/blown-win
+  eligibility and outcomes used different thresholds (`MaxDeficit`/`MaxAdvantage` vs stored flags)
+  -> eligibility and outcome now both come from the current config. `time_trouble_rate` counted
+  games with a starting clock but no measured ratio -> only games with a non-nil `MinClockRatio`
+  count. The embedded config panicked during package init -> explicit initialiser with documented
+  defaults and test validation.
+- **Minor:** PGN `ECO` tags are now validated against the ECO pattern before use; an `ECOUrl`
+  ending in the `openings` collection path is not treated as a name; OVR/MNT/conversion weights are
+  bounded and normalised by their maximum to avoid float overflow; `NewScorer` deep-copies its
+  input config; early parity must be measured at ply 20; insight tie-break is asserted
+  lexicographically; out-of-session games, unknown metric names, session-gap overflow and both
+  JSON encode errors are covered; the performance-rating clamp lives in `scoring.json`; feature
+  version 3 is documented in the schema notes.
 
 ### 2026-12-05 — Phase 2 CodeRabbit round (base `phase-1-complete`, 4 findings)
 

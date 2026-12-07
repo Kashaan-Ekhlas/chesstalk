@@ -186,8 +186,12 @@ func TestReplayRebuildsReports(t *testing.T) {
 	if err := writeJSON(jsonPath, seed); err != nil {
 		t.Fatalf("writeJSON() error = %v", err)
 	}
+	scorer, err := analysis.DefaultScorer()
+	if err != nil {
+		t.Fatal(err)
+	}
 	opts := options{fromJSON: jsonPath, out: mdPath, jsonOut: jsonPath}
-	if err := replay(opts, analysis.ScorerConfig{}); err != nil {
+	if err := replay(opts, scorer); err != nil {
 		t.Fatalf("replay() error = %v", err)
 	}
 	data, err := os.ReadFile(mdPath)
@@ -216,7 +220,11 @@ func TestReplayRejectsEmptySamples(t *testing.T) {
 	if err := writeJSON(jsonPath, report{Seed: 1}); err != nil {
 		t.Fatalf("writeJSON() error = %v", err)
 	}
-	if err := replay(options{fromJSON: jsonPath, out: filepath.Join(dir, "x.md")}, analysis.ScorerConfig{}); err == nil {
+	scorer, err := analysis.DefaultScorer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replay(options{fromJSON: jsonPath, out: filepath.Join(dir, "x.md")}, scorer); err == nil {
 		t.Fatal("replay() error = nil, want error")
 	}
 }

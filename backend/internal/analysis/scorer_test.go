@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -527,6 +528,41 @@ func TestAnalyzeIsDeterministicAndComplete(t *testing.T) {
 	}
 }
 
+func TestRescoreMatchesAnalyze(t *testing.T) {
+	scorer, err := DefaultScorer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := make([]Fact, 0, 40)
+	for i := range 40 {
+		result := Win
+		switch i % 3 {
+		case 1:
+			result = Draw
+		case 2:
+			result = Loss
+		}
+		end := time.Date(2026, 1, 1+i%28, 10+i%12, 0, 0, 0, time.UTC)
+		facts = append(facts, testFact(fmt.Sprintf("%d", i), end, Color([]string{"white", "black"}[i%2]), result, func(f *Fact) {
+			f.OppRating = intPtr(1400 + i*5)
+			f.OwnRating = intPtr(1450 + i*3)
+		}))
+	}
+	in := Input{Player: Player{Username: "rescore"}, Facts: facts, Ratings: Ratings{Current: 1500}, AsOf: at(2, 10)}
+	got, err := scorer.Analyze(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := computeMetrics(facts, scorer.cfg)
+	card, radar := scorer.Rescore(metrics, 1500, len(facts))
+	if !reflect.DeepEqual(card, got.Card) {
+		t.Errorf("Rescore card = %+v, want %+v", card, got.Card)
+	}
+	if !reflect.DeepEqual(radar, got.Radar) {
+		t.Errorf("Rescore radar = %+v, want %+v", radar, got.Radar)
+	}
+}
+
 func TestAnalyzeExcludesUnavailableAxes(t *testing.T) {
 	scorer, err := DefaultScorer()
 	if err != nil {
@@ -743,8 +779,8 @@ func TestCompositeScores(t *testing.T) {
 		"blown_win_rate":     {Value: 0.1, N: 10},
 		"endgame_conversion": {Value: 0.5, N: 10},
 	})
-	if !ok || math.Abs(conversion-0.546296296) > 1e-6 {
-		t.Errorf("conversionScore = %v/%v, want 0.5463/true", conversion, ok)
+	if !ok || math.Abs(conversion-0.6848723723723724) > 1e-6 {
+		t.Errorf("conversionScore = %v/%v, want 0.6849/true", conversion, ok)
 	}
 	if _, ok := scorer.conversionScore(map[string]Metric{
 		"blown_win_rate": {Value: 0.1, N: 4},
@@ -866,18 +902,32 @@ func TestArchetypeWithoutAxes(t *testing.T) {
 }
 
 func TestInsightTieBreakAndSingleCandidate(t *testing.T) {
-	scorer, err := DefaultScorer()
+	base, err := DefaultScorer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Equal scores choose the lexicographically smaller rule key.
-	metrics := map[string]Metric{
-		"score_black":         {Value: 0.475, N: 40},
-		"early_collapse_rate": {Value: 0.185, N: 40},
+	// Two rules with identical metric and bounds produce exactly equal scores;
+	// the lexicographically smaller key must win.
+	cfg := base.Config()
+	cfg.Insights = []InsightRuleConfig{
+		{Key: "alpha", Metric: "score", Strength: "Alpha", Weakness: "Alpha", Lo: 0.3, Hi: 0.7, HigherBetter: true, MinN: 10},
+		{Key: "beta", Metric: "score", Strength: "Beta", Weakness: "Beta", Lo: 0.3, Hi: 0.7, HigherBetter: true, MinN: 10},
 	}
-	got := scorer.strength(metrics)
-	if got.Key != "black_score" {
-		t.Errorf("tie strength = %q, want black_score", got.Key)
+	scorer, err := NewScorer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := map[string]Metric{"score": {Value: 0.5, N: 40}}
+	if got := scorer.strength(metrics); got.Key != "alpha" {
+		t.Errorf("tie strength = %q, want alpha", got.Key)
+	}
+	if got := scorer.weakness(metrics, Insight{Key: "alpha"}); got.Key != "beta" {
+		t.Errorf("tie weakness = %q, want beta", got.Key)
+	}
+
+	scorer, err = DefaultScorer()
+	if err != nil {
+		t.Fatal(err)
 	}
 	only := map[string]Metric{"endgame_conversion": {Value: 0.9, N: 40}}
 	strength := scorer.strength(only)

@@ -11,7 +11,7 @@ const (
 	// FeaturesVersion versions fact extraction. Changing it requires refetching.
 	FeaturesVersion = 3
 	// ScoringVersion versions weights, bounds and thresholds.
-	ScoringVersion = 1
+	ScoringVersion = 2
 )
 
 // Color is the player's colour in a game.
