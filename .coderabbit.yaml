@@ -11,6 +11,8 @@ reviews:
 
   path_filters:
     - "!api/internal/store/db/**"
+    - "!api/testdata/**"
+    - "!reports/*.json"
     - "!web/package-lock.json"
     - "!web/.next/**"
     - "!**/*.sum"
