@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,15 +18,25 @@ import (
 )
 
 type fakeStore struct {
-	player       store.Player
-	playerErr    error
-	analysis     store.AnalysisRecord
-	analysisErr  error
-	job          store.Job
-	jobErr       error
-	enqueued     *store.EnqueueInput
-	enqueueErr   error
-	feedbackCall int
+	player         store.Player
+	playerErr      error
+	analysis       store.AnalysisRecord
+	analysisErr    error
+	playersByName  map[string]store.Player
+	analysesByName map[string]store.AnalysisRecord
+	known          map[string]struct{}
+	knownErr       error
+	job            store.Job
+	jobErr         error
+	enqueued       *store.EnqueueInput
+	enqueueErr     error
+	feedbackCall   int
+	playerCalls    atomic.Int32
+	playerDelay    time.Duration
+}
+
+func (f *fakeStore) KnownGameURLs(context.Context, int64) (map[string]struct{}, error) {
+	return f.known, f.knownErr
 }
 
 func (f *fakeStore) Ping(context.Context) error { return nil }
@@ -35,11 +46,30 @@ func (f *fakeStore) InsertFeedback(context.Context, string, *int) (int64, error)
 	return 1, nil
 }
 
-func (f *fakeStore) GetPlayerByUsername(context.Context, string) (store.Player, error) {
+func (f *fakeStore) GetPlayerByUsername(_ context.Context, username string) (store.Player, error) {
+	f.playerCalls.Add(1)
+	if f.playerDelay > 0 {
+		time.Sleep(f.playerDelay)
+	}
+	if f.playersByName != nil {
+		player, ok := f.playersByName[strings.ToLower(username)]
+		if !ok {
+			return store.Player{}, store.ErrNotFound
+		}
+		return player, nil
+	}
 	return f.player, f.playerErr
 }
 
-func (f *fakeStore) LatestAnalysis(context.Context, int64) (store.AnalysisRecord, error) {
+func (f *fakeStore) LatestAnalysis(_ context.Context, playerID int64) (store.AnalysisRecord, error) {
+	if f.analysesByName != nil {
+		for name, record := range f.analysesByName {
+			if f.playersByName[name].ID == playerID {
+				return record, nil
+			}
+		}
+		return store.AnalysisRecord{}, store.ErrNotFound
+	}
 	return f.analysis, f.analysisErr
 }
 
@@ -122,6 +152,7 @@ func TestAnalyzeReturnsCurrentAnalysis(t *testing.T) {
 		player: store.Player{ID: 5, Username: "erik"},
 		analysis: store.AnalysisRecord{
 			ID: 3, PlayerID: 5,
+			SchemaVersion:   analysis.SchemaVersion,
 			ScoringVersion:  analysis.ScoringVersion,
 			FeaturesVersion: analysis.FeaturesVersion,
 			Result:          json.RawMessage(`{"schema_version":1,"player":{"username":"erik"}}`),
@@ -220,7 +251,10 @@ func TestLatestAnalysis(t *testing.T) {
 	st := &fakeStore{
 		player: store.Player{ID: 5},
 		analysis: store.AnalysisRecord{
-			Result: json.RawMessage(`{"card":{"ovr":72}}`),
+			SchemaVersion:   analysis.SchemaVersion,
+			ScoringVersion:  analysis.ScoringVersion,
+			FeaturesVersion: analysis.FeaturesVersion,
+			Result:          json.RawMessage(`{"card":{"ovr":72}}`),
 		},
 	}
 	rec := doRequest(t, apiServer(st), http.MethodGet, "/api/v1/players/erik/analysis")

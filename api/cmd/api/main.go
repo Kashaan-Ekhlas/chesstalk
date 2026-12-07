@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/chesscom"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/httpapi"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/logging"
@@ -49,9 +51,40 @@ func run() error {
 	}
 	defer st.Close()
 
+	// Keep the cache, limiter and cooldowns wired even when Redis is down: the
+	// cache fails open to Postgres, while strict routes (analyze, refresh,
+	// chat) fail closed rather than run unmetered. A startup ping is only a
+	// health signal.
+	opts := make([]httpapi.Option, 0, 4)
+	if redis, err := cache.OpenRedis(cfg.RedisURL); err != nil {
+		log.Error("redis disabled; cache and rate limits unavailable", slog.Any("error", err))
+	} else {
+		defer func() { _ = redis.Close() }()
+		if err := redis.Ping(ctx); err != nil {
+			log.Warn("redis unreachable at startup; strict routes will fail closed", slog.Any("error", err))
+		}
+		opts = append(opts,
+			httpapi.WithAnalysisCache(cache.NewAnalyses(redis, cfg.CacheTTL)),
+			httpapi.WithRateLimiter(cache.NewLimiter(redis, time.Minute)),
+			httpapi.WithCooldowns(cache.NewCooldowns(redis)),
+		)
+	}
+
+	client, err := chesscom.New(chesscom.Config{
+		BaseURL:   cfg.ChesscomBaseURL,
+		UserAgent: cfg.ChesscomUserAgent,
+		Cache:     cache.NewUpstream(st),
+		Limiter:   chesscom.NewLimiter(),
+		Log:       log,
+	})
+	if err != nil {
+		return fmt.Errorf("create chess.com client: %w", err)
+	}
+	opts = append(opts, httpapi.WithUpstream(client))
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           httpapi.New(cfg, log, st).Handler(),
+		Handler:           httpapi.New(cfg, log, st, opts...).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      2 * time.Minute,

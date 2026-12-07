@@ -7,10 +7,15 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sync/singleflight"
+
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/chesscom"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
 )
@@ -22,22 +27,76 @@ type Store interface {
 	InsertFeedback(ctx context.Context, message string, rating *int) (int64, error)
 	GetPlayerByUsername(ctx context.Context, username string) (store.Player, error)
 	LatestAnalysis(ctx context.Context, playerID int64) (store.AnalysisRecord, error)
+	KnownGameURLs(ctx context.Context, playerID int64) (map[string]struct{}, error)
 	EnqueueJob(ctx context.Context, in store.EnqueueInput) (store.Job, error)
 	GetJob(ctx context.Context, id int64) (store.Job, error)
 }
 
+// AnalysisCache is the read-through cache used by analysis and compare reads.
+type AnalysisCache interface {
+	Get(ctx context.Context, key string) ([]byte, bool, error)
+	Set(ctx context.Context, key string, body []byte) error
+	Delete(ctx context.Context, key string) error
+	MarkMissing(ctx context.Context, key string) error
+	Missing(ctx context.Context, key string) (bool, error)
+}
+
+// RateLimiter is the Redis-backed per-identity limiter.
+type RateLimiter interface {
+	Allow(ctx context.Context, bucket, identity string, limit int) (cache.Limit, error)
+}
+
+// Cooldowns stores per-player refresh cooldowns.
+type Cooldowns interface {
+	Acquire(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	TTL(ctx context.Context, key string) (time.Duration, error)
+	Release(ctx context.Context, key string) error
+}
+
+// Upstream is the read subset of the Chess.com client needed by refresh.
+// Analyze jobs use the pipeline's own upstream interface.
+type Upstream interface {
+	Player(ctx context.Context, username string) (chesscom.Player, error)
+	Stats(ctx context.Context, username string) (chesscom.Stats, error)
+	Archives(ctx context.Context, username string) (chesscom.Archives, error)
+	MonthGames(ctx context.Context, username string, year, month int) (chesscom.MonthGames, error)
+}
+
+// Option customises the server with optional infrastructure.
+type Option func(*Server)
+
+// WithAnalysisCache enables read-through analysis caching.
+func WithAnalysisCache(c AnalysisCache) Option { return func(s *Server) { s.cache = c } }
+
+// WithRateLimiter enables per-IP rate limiting.
+func WithRateLimiter(l RateLimiter) Option { return func(s *Server) { s.limiter = l } }
+
+// WithCooldowns enables refresh cooldowns.
+func WithCooldowns(c Cooldowns) Option { return func(s *Server) { s.cooldowns = c } }
+
+// WithUpstream enables the refresh endpoint's conditional re-check.
+func WithUpstream(u Upstream) Option { return func(s *Server) { s.upstream = u } }
+
 // Server wires the HTTP transport.
 type Server struct {
-	cfg     config.Config
-	log     *slog.Logger
-	store   Store
-	clock   func() time.Time
-	handler http.Handler
+	cfg       config.Config
+	log       *slog.Logger
+	store     Store
+	cache     AnalysisCache
+	limiter   RateLimiter
+	cooldowns Cooldowns
+	upstream  Upstream
+	loads     singleflight.Group
+	clock     func() time.Time
+	handler   http.Handler
 }
 
 // New constructs the server and its route table.
-func New(cfg config.Config, log *slog.Logger, st Store) *Server {
+func New(cfg config.Config, log *slog.Logger, st Store, opts ...Option) *Server {
 	s := &Server{cfg: cfg, log: log, store: st, clock: time.Now}
+	for _, opt := range opts {
+		opt(s)
+	}
 	s.handler = s.routes()
 	return s
 }
@@ -54,8 +113,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/health", s.health)
 	mux.HandleFunc("POST /api/v1/feedback", s.feedback)
 	mux.HandleFunc("POST /api/v1/players/{username}/analyze", s.analyze)
+	mux.HandleFunc("POST /api/v1/players/{username}/refresh", s.refresh)
 	mux.HandleFunc("GET /api/v1/players/{username}/analysis", s.latestAnalysis)
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.jobStatus)
+	mux.HandleFunc("GET /api/v1/compare", s.compare)
 
 	h := envelopeRoutingErrors(mux)
 	h = timeoutMiddleware(30*time.Second, h)
@@ -64,6 +125,7 @@ func (s *Server) routes() http.Handler {
 	h = accessLog(s.log, h)
 	h = recoverPanic(s.log, h)
 	h = requestID(h)
+	h = s.rateLimitPOST(h)
 	return h
 }
 
@@ -86,6 +148,52 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		"status": "ok",
 		"checks": map[string]string{"postgres": "up"},
 	})
+}
+
+// rateLimitPOST applies the general per-IP POST limit. Read routes are not
+// limited here. A limiter failure fails open for the generic bucket; the
+// stricter analyze/refresh/chat checks decide their own failure policy.
+func (s *Server) rateLimitPOST(next http.Handler) http.Handler {
+	if s.limiter == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && !s.allow(w, r, "post", s.cfg.RateLimitPerMinute, false) {
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// allow applies one limit. failClosed controls what happens when Redis is
+// unavailable: LLM-cost and upstream-triggering routes refuse rather than run
+// unmetered.
+func (s *Server) allow(w http.ResponseWriter, r *http.Request, bucket string, limit int, failClosed bool) bool {
+	if s.limiter == nil || limit <= 0 {
+		return true
+	}
+	result, err := s.limiter.Allow(r.Context(), bucket, clientIP(r), limit)
+	if err != nil {
+		s.log.WarnContext(r.Context(), "rate limiter unavailable",
+			slog.String("bucket", bucket), slog.Any("error", err))
+		if failClosed {
+			writeError(w, http.StatusServiceUnavailable, "rate_limiter_unavailable",
+				"Rate limiting is unavailable; try again shortly.", nil)
+			return false
+		}
+		return true
+	}
+	if result.Allowed {
+		return true
+	}
+	retry := int(result.RetryAfter.Seconds())
+	if retry < 1 {
+		retry = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	writeError(w, http.StatusTooManyRequests, "rate_limited",
+		"Too many requests; slow down and try again.", map[string]any{"retry_after_seconds": retry})
+	return false
 }
 
 // feedbackRequest is the demo feedback payload.

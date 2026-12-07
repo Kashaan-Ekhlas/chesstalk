@@ -82,6 +82,19 @@ func (s *Store) CountFacts(ctx context.Context, playerID int64) (int, error) {
 	return int(n), nil
 }
 
+// KnownGameURLs returns the set of game URLs already stored for a player.
+func (s *Store) KnownGameURLs(ctx context.Context, playerID int64) (map[string]struct{}, error) {
+	urls, err := s.q.ListGameURLsByPlayer(ctx, playerID)
+	if err != nil {
+		return nil, fmt.Errorf("list game urls: %w", err)
+	}
+	out := make(map[string]struct{}, len(urls))
+	for _, url := range urls {
+		out[url] = struct{}{}
+	}
+	return out, nil
+}
+
 // DistinctPlayerIDs lists player ids that have facts, for reanalysis.
 func (s *Store) DistinctPlayerIDs(ctx context.Context) ([]int64, error) {
 	ids, err := s.q.ListPlayersWithFacts(ctx)

@@ -196,10 +196,13 @@ func securityHeaders(next http.Handler) http.Handler {
 
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
+	if err == nil && host != "" {
+		return host
+	}
+	if r.RemoteAddr != "" {
 		return r.RemoteAddr
 	}
-	return host
+	return "unknown"
 }
 
 func timeoutMiddleware(d time.Duration, next http.Handler) http.Handler {

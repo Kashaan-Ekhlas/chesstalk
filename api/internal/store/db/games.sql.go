@@ -150,6 +150,30 @@ func (q *Queries) ListGameFactsByPlayerAndClass(ctx context.Context, arg ListGam
 	return items, nil
 }
 
+const listGameURLsByPlayer = `-- name: ListGameURLsByPlayer :many
+SELECT game_url FROM game_facts WHERE player_id = $1
+`
+
+func (q *Queries) ListGameURLsByPlayer(ctx context.Context, playerID int64) ([]string, error) {
+	rows, err := q.db.Query(ctx, listGameURLsByPlayer, playerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var game_url string
+		if err := rows.Scan(&game_url); err != nil {
+			return nil, err
+		}
+		items = append(items, game_url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlayersWithFacts = `-- name: ListPlayersWithFacts :many
 SELECT DISTINCT player_id FROM game_facts ORDER BY player_id
 `
