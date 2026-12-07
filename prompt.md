@@ -108,7 +108,7 @@ The human has the CodeRabbit CLI installed and authenticated locally.
 - **HTTP server:** `http.NewServeMux()` with patterns like `mux.HandleFunc("GET /api/v1/players/{username}/analysis", h.analysis)` and `r.PathValue("username")`. Middleware is `func(http.Handler) http.Handler`: request ID, structured access log, panic recovery, timeout, CORS allowlist, rate limit. Configure `http.Server` with read-header, read, write and idle timeouts and shut down gracefully via `signal.NotifyContext`. Limit bodies with `http.MaxBytesReader`; use `DisallowUnknownFields` for **our own** request bodies. Add a test that the route table registers without conflicts.
 - **Streaming (SSE):** use `http.NewResponseController` for flushing and per-request deadlines; send heartbeats; stop on `r.Context().Done()`.
 - **JSON:** helpers `writeJSON`, `readJSON`, `writeError` with one consistent error envelope `{"error":{"code","message","details"}}`. Decode **upstream** Chess.com JSON **leniently** (it gains fields without notice).
-- **Database:** `pgxpool`; SQLC queries in `sql/queries/*.sql`, generated code in `internal/store/db` (do not edit); a small `store` layer defines consumer-facing methods and a `WithTx` helper; always parameterised queries; every query path has an index.
+- **Database:** `pgxpool`; SQLC queries in `api/db/queries/*.sql`, generated code in `internal/store/db` (do not edit); a small `store` layer defines consumer-facing methods and a `WithTx` helper; always parameterised queries; every query path has an index.
 - **Config:** `config.Load()` returns a validated struct; fail fast with a clear message on missing or placeholder values.
 - **Logging:** `log/slog` JSON handler, request-scoped attributes, never log secrets or LLM keys.
 - **Time:** UTC everywhere; inject a `func() time.Time` clock where time matters so tests are deterministic.
@@ -122,10 +122,12 @@ The human has the CodeRabbit CLI installed and authenticated locally.
 chess-analyzer/
   prompt.md  design.md  context.md  README.md  Makefile
   docker-compose.yml  .env.example  .coderabbit.yaml  .golangci.yml
-  api/openapi.yaml
-  backend/
-    go.mod  go.sum  sqlc.yaml
+  api/
+    go.mod  go.sum  sqlc.yaml  Dockerfile  openapi.yaml
     cmd/api/main.go            cmd/worker/main.go       cmd/probe/main.go (manual live fetch)
+    cmd/calibrate/main.go      cmd/migrate/main.go
+    db/embed.go                # goose FS embedded into API and worker
+    db/migrations/  db/queries/
     internal/
       config/                  # env loading and validation
       httpapi/                 # router, middleware, handlers, json helpers, error mapping
@@ -138,7 +140,6 @@ chess-analyzer/
       jobs/                    # job queue (Postgres), worker loop, handlers
       llm/                     # Client interface, Gemini impl, fake, prompts, validation
       coach/                   # chat orchestration, guardrails
-    sql/migrations/  sql/queries/
     testdata/                  # fixtures: PubAPI JSON, PGNs (real shapes)
   web/                         # Next.js app
   reports/                     # calibration and evaluation reports (committed)
@@ -165,7 +166,7 @@ Only these documented endpoints are used (base `https://api.chess.com/pub`):
 - **Username safety:** validate against letters, digits, `_` and `-`, length limited; always `url.PathEscape`; never build URLs by concatenating raw input.
 - **Attribution and brand:** footer text "Data from the Chess.com Published-Data API" with a link to the player's Chess.com profile; a "not affiliated with Chess.com" line; no Chess.com logos, board colours, piece sets or sounds. Piece icons must be original or permissively licensed, with the license recorded in `context.md`.
 
-Capture small real-shaped fixtures into `backend/testdata/` (profile, stats, archives list, a month with live and daily games including PGN with clock comments if available) and test against an `httptest.Server`.
+Capture small real-shaped fixtures into `api/testdata/` (profile, stats, archives list, a month with live and daily games including PGN with clock comments if available) and test against an `httptest.Server`.
 
 ---
 

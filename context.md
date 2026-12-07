@@ -51,8 +51,13 @@ Request flow (analyse):
 
 ## Decisions Log
 
-- **2026-12-05 — Monorepo layout `backend/` + `web/`.** Matches prompt layout, keeps Go and
-  Next.js dependency trees isolated.
+- **2026-12-05 — Monorepo layout `api/` + `web/`.** Keeps the Go service and Next.js dependency
+  trees isolated; the Go module sits at `api/` with `cmd/`, `db/`, `internal/` and `testdata/`.
+- **2026-12-07 — Go service directory renamed `backend/` -> `api/`, `sql/` -> `db/`.** Mirrors the
+  conventional `cmd`/`db`/`internal` layout: migrations and queries live in `api/db`, generated
+  sqlc code stays in `internal/store/db`, and the migration FS is embedded from `api/db/embed.go`.
+  Added `cmd/migrate` so `make migrate` and `make migrate-down` use the same embedded FS as the
+  API and worker.
 - **2026-12-05 — Go module `github.com/Kashaan-Ekhlas/chesstalk`.** Stable import prefix for
   internal packages; repository has no remote yet.
 - **2026-12-05 — Postgres-backed job queue, no broker.** Simplest reliable option for a single
@@ -116,7 +121,7 @@ Behaviours to test/handle (from prompt + observed fixtures):
 - Conditional GET uses stored `ETag`/`Last-Modified`; `304` reuses stored body.
 - Month URLs are always built with `url.PathEscape` and validated usernames.
 
-Fixtures live in `backend/testdata/` (real-shaped, captured from the documented API):
+Fixtures live in `api/testdata/` (real-shaped, captured from the documented API):
 `player_erik.json`, `stats_erik.json`, `archives_erik.json`, `month_erik_2014_01.json`
 (14 games, 8 PGNs with clock comments).
 

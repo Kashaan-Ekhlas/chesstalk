@@ -30,7 +30,7 @@ services:
 
   api:
     build:
-      context: ./backend
+      context: ./api
       dockerfile: Dockerfile
     command: ["/app/api"]
     environment:
@@ -62,7 +62,7 @@ services:
 
   worker:
     build:
-      context: ./backend
+      context: ./api
       dockerfile: Dockerfile
     command: ["/app/worker"]
     environment:

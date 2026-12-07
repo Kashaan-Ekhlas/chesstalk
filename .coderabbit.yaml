@@ -10,14 +10,14 @@ reviews:
   sequence_diagrams: false
 
   path_filters:
-    - "!backend/internal/store/db/**"
+    - "!api/internal/store/db/**"
     - "!web/package-lock.json"
     - "!web/.next/**"
     - "!**/*.sum"
     - "!**/node_modules/**"
 
   path_instructions:
-    - path: "backend/internal/**"
+    - path: "api/internal/**"
       instructions: >
         Review as idiomatic Go. Check error wrapping with %w and errors.Is/As,
         context propagation as the first parameter, goroutine leaks and races,
@@ -27,26 +27,26 @@ reviews:
         map-iteration order leaking into output, and LLM prompt-injection
         handling for untrusted Chess.com strings. Flag globals, init side
         effects, panics outside startup, and interfaces defined by producers.
-    - path: "backend/internal/analysis/**"
+    - path: "api/internal/analysis/**"
       instructions: >
         This package must be pure and deterministic: no I/O, no time.Now, no
         randomness, no maps iterated without sorting. Verify every score and
         threshold comes from embedded scoring.json and is versioned. Check
         boundary behaviour for shrinkage, clamping, unavailable axes and
         archetype tiers.
-    - path: "backend/internal/chesscom/**"
+    - path: "api/internal/chesscom/**"
       instructions: >
         Verify one in-flight upstream request per process, Retry-After
         handling, conditional GET, 301/304/404/410 semantics, username
         validation before URL construction, and that the User-Agent includes
         contact information.
-    - path: "backend/internal/httpapi/**"
+    - path: "api/internal/httpapi/**"
       instructions: >
         Check the consistent error envelope, request body limits, strict
         decoding of our own JSON, CORS allowlist, rate-limit behaviour that
         fails closed for LLM-cost routes, SSE flushing and cancellation, and
         that domain errors are mapped to status codes in one place.
-    - path: "backend/internal/store/**"
+    - path: "api/internal/store/**"
       instructions: >
         Check SQL parameterisation, transactions, index coverage for every
         query path, and that SQLC-generated code is not edited by hand.
@@ -56,7 +56,7 @@ reviews:
         radar chart text alternatives, no colour-only meaning, reduced-motion
         handling, 360px responsiveness, and that design tokens from design.md
         are used rather than default Tailwind or shadcn colours.
-    - path: "backend/sql/migrations/**"
+    - path: "api/db/migrations/**"
       instructions: >
         Check both up and down migrations, constraints, partial indexes for
         active jobs, and that destructive changes are safe.

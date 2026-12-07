@@ -9,7 +9,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // register the pgx database/sql driver
 	"github.com/pressly/goose/v3"
 
-	migrations "github.com/Kashaan-Ekhlas/chesstalk/sql/migrations"
+	migrations "github.com/Kashaan-Ekhlas/chesstalk/db"
 )
 
 // Migrate applies all pending goose migrations using the embedded SQL files.

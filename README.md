@@ -51,7 +51,7 @@ Data comes from the [Chess.com Published-Data API](https://www.chess.com/news/vi
 Only public data is cached. To request removal of analysed data for a username:
 
 ```bash
-cd backend && go run ./cmd/worker purge --username <username>
+cd api && go run ./cmd/worker purge --username <username>
 ```
 
 ## License

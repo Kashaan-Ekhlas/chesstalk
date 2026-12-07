@@ -4,9 +4,9 @@
 !.env.example
 
 # Go
-/backend/bin/
-/backend/coverage.out
-/backend/coverage.html
+/api/bin/
+/api/coverage.out
+/api/coverage.html
 *.test
 
 # Node / Next.js
