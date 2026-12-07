@@ -347,6 +347,37 @@ func TestCompareRejectsSamePlayer(t *testing.T) {
 	}
 }
 
+func TestAnalysisNegativeCacheShortCircuits(t *testing.T) {
+	key := cache.AnalysisKey(analysis.SchemaVersion, analysis.ScoringVersion, analysis.FeaturesVersion, "erik")
+	fc := &fakeCache{missing: map[string]bool{key: true}}
+	st := &fakeStore{playerErr: errors.New("store should not be called")}
+	s := phase5Server(st, WithAnalysisCache(fc))
+	rec := doRequest(t, s, http.MethodGet, "/api/v1/players/erik/analysis")
+	if rec.Code != http.StatusNotFound || decodeError(t, rec).Code != "analysis_not_found" {
+		t.Fatalf("response = %d %s", rec.Code, rec.Body)
+	}
+	if st.playerCalls.Load() != 0 {
+		t.Error("negative cache still hit the store")
+	}
+}
+
+func TestAnalysisCacheHitBeatsNegativeMarker(t *testing.T) {
+	key := cache.AnalysisKey(analysis.SchemaVersion, analysis.ScoringVersion, analysis.FeaturesVersion, "erik")
+	fc := &fakeCache{
+		data:    map[string][]byte{key: []byte(`{"as_of":"2026-12-06T10:00:00Z"}`)},
+		missing: map[string]bool{key: true},
+	}
+	st := &fakeStore{playerErr: errors.New("store should not be called")}
+	s := phase5Server(st, WithAnalysisCache(fc))
+	rec := doRequest(t, s, http.MethodGet, "/api/v1/players/erik/analysis")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("response = %d %s", rec.Code, rec.Body)
+	}
+	if st.playerCalls.Load() != 0 {
+		t.Error("cache hit still hit the store")
+	}
+}
+
 func TestAnalysisConcurrentMissesShareOneLoad(t *testing.T) {
 	st := &fakeStore{
 		player:      store.Player{ID: 5},
