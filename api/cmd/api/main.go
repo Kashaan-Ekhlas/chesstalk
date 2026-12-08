@@ -56,19 +56,21 @@ func run() error {
 	// chat) fail closed rather than run unmetered. A startup ping is only a
 	// health signal.
 	opts := make([]httpapi.Option, 0, 4)
-	if redis, err := cache.OpenRedis(cfg.RedisURL); err != nil {
-		log.Error("redis disabled; cache and rate limits unavailable", slog.Any("error", err))
-	} else {
-		defer func() { _ = redis.Close() }()
-		if err := redis.Ping(ctx); err != nil {
-			log.Warn("redis unreachable at startup; strict routes will fail closed", slog.Any("error", err))
-		}
-		opts = append(opts,
-			httpapi.WithAnalysisCache(cache.NewAnalyses(redis, cfg.CacheTTL)),
-			httpapi.WithRateLimiter(cache.NewLimiter(redis, time.Minute)),
-			httpapi.WithCooldowns(cache.NewCooldowns(redis)),
-		)
+	redis, err := cache.OpenRedis(cfg.RedisURL)
+	if err != nil {
+		// Without a limiter the strict cost routes could run unmetered, so a
+		// malformed Redis URL is a startup error rather than a degraded mode.
+		return fmt.Errorf("configure redis: %w", err)
 	}
+	defer func() { _ = redis.Close() }()
+	if err := redis.Ping(ctx); err != nil {
+		log.Warn("redis unreachable at startup; strict routes will fail closed", slog.Any("error", err))
+	}
+	opts = append(opts,
+		httpapi.WithAnalysisCache(cache.NewAnalyses(redis, cfg.CacheTTL)),
+		httpapi.WithRateLimiter(cache.NewLimiter(redis, time.Minute)),
+		httpapi.WithCooldowns(cache.NewCooldowns(redis)),
+	)
 
 	client, err := chesscom.New(chesscom.Config{
 		BaseURL:   cfg.ChesscomBaseURL,

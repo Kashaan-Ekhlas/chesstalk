@@ -52,6 +52,16 @@ func (f *fakeCache) Delete(_ context.Context, key string) error {
 	return nil
 }
 
+func (f *fakeCache) SetIfAbsent(_ context.Context, key string, body []byte) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	if _, ok := f.data[key]; ok {
+		return nil
+	}
+	return f.Set(context.Background(), key, body)
+}
+
 func (f *fakeCache) MarkMissing(_ context.Context, key string) error {
 	f.marks++
 	if f.missing == nil {
@@ -129,6 +139,7 @@ func (f *fakeUpstream) MonthGames(_ context.Context, _ string, year, month int) 
 }
 
 func phase5Server(st Store, opts ...Option) *Server {
+	all := append([]Option{WithRateLimiter(&fakeLimiter{result: cache.Limit{Allowed: true}})}, opts...)
 	server := New(config.Config{
 		CORSOrigins:              []string{"http://localhost:3000"},
 		JobMaxAttempts:           3,
@@ -136,7 +147,7 @@ func phase5Server(st Store, opts ...Option) *Server {
 		RateLimitStrictPerMinute: 5,
 		RefreshCooldown:          time.Hour,
 		StaleAfter:               24 * time.Hour,
-	}, slog.New(slog.DiscardHandler), st, opts...)
+	}, slog.New(slog.DiscardHandler), st, all...)
 	server.clock = func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC) }
 	return server
 }
@@ -210,16 +221,17 @@ func TestAnalyzeRateLimited(t *testing.T) {
 }
 
 func TestRefreshUpToDate(t *testing.T) {
+	record := currentAnalysis(`{"as_of":"2026-12-06T10:00:00Z"}`)
+	record.DataThrough = timePtr(time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC))
 	st := &fakeStore{
 		player:   store.Player{ID: 5, Username: "erik"},
-		analysis: currentAnalysis(`{"as_of":"2026-12-06T10:00:00Z"}`),
-		known:    map[string]struct{}{"https://chess.com/game/1": {}},
+		analysis: record,
 	}
 	up := &fakeUpstream{
 		player: chesscom.Player{Username: "Erik"},
 		months: map[string]chesscom.MonthGames{
-			"2026-12": {Games: []chesscom.Game{{URL: "https://chess.com/game/1", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true)}}},
-			"2026-11": {Games: []chesscom.Game{{URL: "https://chess.com/game/1", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true)}}},
+			"2026-12": {Games: []chesscom.Game{{URL: "https://chess.com/game/1", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true), EndTime: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC).Unix()}}},
+			"2026-11": {Games: []chesscom.Game{{URL: "https://chess.com/game/1", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true), EndTime: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC).Unix()}}},
 		},
 	}
 	cd := &fakeCooldowns{acquire: true}
@@ -244,15 +256,16 @@ func TestRefreshUpToDate(t *testing.T) {
 }
 
 func TestRefreshEnqueuesWhenNewGamesExist(t *testing.T) {
+	record := currentAnalysis(`{"as_of":"2026-12-06T10:00:00Z"}`)
+	record.DataThrough = timePtr(time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC))
 	st := &fakeStore{
 		player:   store.Player{ID: 5, Username: "erik"},
-		analysis: currentAnalysis(`{"as_of":"2026-12-06T10:00:00Z"}`),
-		known:    map[string]struct{}{"https://chess.com/game/1": {}},
+		analysis: record,
 	}
 	up := &fakeUpstream{
 		player: chesscom.Player{Username: "Erik"},
 		months: map[string]chesscom.MonthGames{
-			"2026-12": {Games: []chesscom.Game{{URL: "https://chess.com/game/2", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true)}}},
+			"2026-12": {Games: []chesscom.Game{{URL: "https://chess.com/game/2", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true), EndTime: time.Date(2026, 12, 6, 11, 0, 0, 0, time.UTC).Unix()}}},
 			"2026-11": {},
 		},
 	}
@@ -261,7 +274,7 @@ func TestRefreshEnqueuesWhenNewGamesExist(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 	}
-	if st.enqueued == nil || *st.enqueued.DedupeKey != "analyze:erik" {
+	if st.enqueued == nil || st.enqueued.DedupeKey == nil || *st.enqueued.DedupeKey != "analyze:erik" {
 		t.Errorf("enqueued = %+v", st.enqueued)
 	}
 }
@@ -380,23 +393,33 @@ func TestAnalysisCacheHitBeatsNegativeMarker(t *testing.T) {
 
 func TestAnalysisConcurrentMissesShareOneLoad(t *testing.T) {
 	st := &fakeStore{
-		player:      store.Player{ID: 5},
-		analysis:    currentAnalysis(`{"as_of":"2026-12-06T10:00:00Z"}`),
-		playerDelay: 100 * time.Millisecond,
+		player:        store.Player{ID: 5},
+		analysis:      currentAnalysis(`{"as_of":"2026-12-06T10:00:00Z"}`),
+		playerStarted: make(chan struct{}, 1),
+		playerRelease: make(chan struct{}),
 	}
 	s := phase5Server(st)
 
+	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			<-start
 			rec := doRequest(t, s, http.MethodGet, "/api/v1/players/erik/analysis")
 			if rec.Code != http.StatusOK {
 				t.Errorf("status = %d, body = %s", rec.Code, rec.Body)
 			}
 		}()
 	}
+	close(start)
+
+	// Hold the first store read open until every request has had time to join
+	// the shared load, then release it. No fixed sleep decides the assertion.
+	<-st.playerStarted
+	time.Sleep(100 * time.Millisecond)
+	close(st.playerRelease)
 	wg.Wait()
 	if calls := st.playerCalls.Load(); calls != 1 {
 		t.Errorf("store loads = %d, want 1", calls)
@@ -409,7 +432,6 @@ func TestRefreshOldAnalysisEnqueuesWithoutMonthChecks(t *testing.T) {
 	st := &fakeStore{
 		player:   store.Player{ID: 5, Username: "erik"},
 		analysis: record,
-		known:    map[string]struct{}{"https://chess.com/game/1": {}},
 	}
 	up := &fakeUpstream{player: chesscom.Player{Username: "Erik"}}
 	s := phase5Server(st, WithUpstream(up), WithCooldowns(&fakeCooldowns{acquire: true}))
@@ -428,13 +450,12 @@ func TestRefreshChecksMonthsSinceStoredWindow(t *testing.T) {
 	st := &fakeStore{
 		player:   store.Player{ID: 5, Username: "erik"},
 		analysis: record,
-		known:    map[string]struct{}{"https://chess.com/game/1": {}},
 	}
 	up := &fakeUpstream{
 		player: chesscom.Player{Username: "Erik"},
 		months: map[string]chesscom.MonthGames{
-			"2026-11": {Games: []chesscom.Game{{URL: "https://chess.com/game/1", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true)}}},
-			"2026-12": {Games: []chesscom.Game{{URL: "https://chess.com/game/1", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true)}}},
+			"2026-11": {Games: []chesscom.Game{{URL: "https://chess.com/game/1", TimeClass: "blitz", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true), EndTime: time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC).Unix()}}},
+			"2026-12": {Games: []chesscom.Game{{URL: "https://chess.com/game/1", TimeClass: "blitz", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true), EndTime: time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC).Unix()}}},
 		},
 	}
 	s := phase5Server(st, WithUpstream(up), WithCooldowns(&fakeCooldowns{acquire: true}))
@@ -453,15 +474,14 @@ func TestRefreshIgnoresOtherTimeClasses(t *testing.T) {
 	st := &fakeStore{
 		player:   store.Player{ID: 5, Username: "erik"},
 		analysis: record,
-		known:    map[string]struct{}{"https://chess.com/game/1": {}},
 	}
 	up := &fakeUpstream{
 		player: chesscom.Player{Username: "Erik"},
 		months: map[string]chesscom.MonthGames{
 			"2026-12": {Games: []chesscom.Game{
-				{URL: "https://chess.com/game/1", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true)},
-				{URL: "https://chess.com/game/2", TimeClass: "blitz", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true)},
-				{URL: "https://chess.com/game/3", TimeClass: "daily", Rules: "chess960", PGN: "1. e4", Rated: boolPtr(true)},
+				{URL: "https://chess.com/game/1", TimeClass: "daily", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true), EndTime: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC).Unix()},
+				{URL: "https://chess.com/game/2", TimeClass: "blitz", Rules: "chess", PGN: "1. e4", Rated: boolPtr(true), EndTime: time.Date(2026, 12, 6, 11, 0, 0, 0, time.UTC).Unix()},
+				{URL: "https://chess.com/game/3", TimeClass: "daily", Rules: "chess960", PGN: "1. e4", Rated: boolPtr(true), EndTime: time.Date(2026, 12, 6, 11, 0, 0, 0, time.UTC).Unix()},
 			}},
 		},
 	}
@@ -483,3 +503,5 @@ func TestRefreshRequiresUpstream(t *testing.T) {
 }
 
 func boolPtr(value bool) *bool { return &value }
+
+func timePtr(t time.Time) *time.Time { return &t }

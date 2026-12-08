@@ -100,20 +100,26 @@ func (s *Server) loadAnalysis(ctx context.Context, username string) ([]byte, err
 
 	// Coalesce concurrent misses for the same player into one store read. The
 	// shared load must not inherit the first caller's cancellation, so give it
-	// an independent deadline; other callers still receive the result.
-	value, err, _ := s.loads.Do(key, func() (any, error) {
+	// an independent deadline. DoChan lets a disconnected caller stop waiting
+	// without cancelling the load for everyone else.
+	ch := s.loads.DoChan(key, func() (any, error) {
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		return s.loadAnalysisFromStore(loadCtx, key, lower)
 	})
-	if err != nil {
-		return nil, err
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-ch:
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		body, ok := result.Val.([]byte)
+		if !ok {
+			return nil, fmt.Errorf("analysis load returned %T", result.Val)
+		}
+		return body, nil
 	}
-	body, ok := value.([]byte)
-	if !ok {
-		return nil, fmt.Errorf("analysis load returned %T", value)
-	}
-	return body, nil
 }
 
 func (s *Server) loadAnalysisFromStore(ctx context.Context, key, lower string) ([]byte, error) {
@@ -141,7 +147,9 @@ func (s *Server) loadAnalysisFromStore(ctx context.Context, key, lower string) (
 
 	body := record.Result
 	if s.cache != nil {
-		if err := s.cache.Set(ctx, key, body); err != nil {
+		// A conditional fill cannot clobber a card the worker published while
+		// this request was reading Postgres.
+		if err := s.cache.SetIfAbsent(ctx, key, body); err != nil {
 			s.log.WarnContext(ctx, "write analysis cache", slog.Any("error", err))
 		}
 	}
@@ -303,7 +311,9 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	acquired := false
 	keepCooldown := false
+	var refreshUntil time.Time
 	if s.cooldowns != nil {
+		refreshUntil = s.clock().UTC().Add(cooldown)
 		var err error
 		acquired, err = s.cooldowns.Acquire(r.Context(), cooldownKey, cooldown)
 		if err != nil {
@@ -342,24 +352,31 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	needsAnalysis := true
-	if player, err := s.store.GetPlayerByUsername(r.Context(), lower); err == nil {
-		if record, err := s.store.LatestAnalysis(r.Context(), player.ID); err == nil &&
-			record.SchemaVersion == analysis.SchemaVersion &&
-			record.ScoringVersion == analysis.ScoringVersion &&
-			record.FeaturesVersion == analysis.FeaturesVersion {
-			known, err := s.store.KnownGameURLs(r.Context(), player.ID)
-			if err != nil {
-				s.log.ErrorContext(r.Context(), "load known games for refresh", slog.Any("error", err))
-				writeError(w, http.StatusInternalServerError, "internal_error", "Could not check for new games.", nil)
-				return
+	player, err := s.store.GetPlayerByUsername(r.Context(), lower)
+	switch {
+	case err == nil:
+		record, recErr := s.store.LatestAnalysis(r.Context(), player.ID)
+		switch {
+		case recErr == nil:
+			if record.SchemaVersion == analysis.SchemaVersion &&
+				record.ScoringVersion == analysis.ScoringVersion &&
+				record.FeaturesVersion == analysis.FeaturesVersion {
+				needsAnalysis, err = s.hasNewGames(r.Context(), username, record)
+				if err != nil {
+					s.writeUpstreamError(w, r, err)
+					return
+				}
 			}
-			needsAnalysis, err = s.hasNewGames(r.Context(), username, known, record)
-			if err != nil {
-				s.writeUpstreamError(w, r, err)
-				return
-			}
+		case errors.Is(recErr, store.ErrNotFound):
+			// No published card yet; enqueue one.
+		default:
+			s.log.ErrorContext(r.Context(), "load analysis for refresh", slog.Any("error", recErr))
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not check the current analysis.", nil)
+			return
 		}
-	} else if !errors.Is(err, store.ErrNotFound) {
+	case errors.Is(err, store.ErrNotFound):
+		// First analysis; enqueue it.
+	default:
 		s.log.ErrorContext(r.Context(), "load player for refresh", slog.Any("error", err))
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the player.", nil)
 		return
@@ -385,16 +402,18 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		"username":   profile.Username,
 	}
 	if s.cooldowns != nil {
-		response["can_refresh_at"] = now.Add(cooldown).Format(time.RFC3339)
+		response["can_refresh_at"] = refreshUntil.Format(time.RFC3339)
 	}
 	writeJSON(w, http.StatusOK, response)
 }
 
-// hasNewGames reports whether any month that could hold games newer than the
-// stored analysis contains a URL we have not stored. A gap longer than
-// maxRefreshMonths is assumed to contain new data without further requests, so
-// a returning player is never wrongly reported as up to date.
-func (s *Server) hasNewGames(ctx context.Context, username string, known map[string]struct{}, record store.AnalysisRecord) (bool, error) {
+// hasNewGames reports whether an eligible game exists after the published
+// card's coverage (data_through or the window end). Comparing coverage rather
+// than stored fact URLs means a fact saved by a job whose analysis insert
+// failed still counts as unpublished data. A gap longer than maxRefreshMonths
+// is assumed to contain new data without further requests, so a returning
+// player is never wrongly reported as up to date.
+func (s *Server) hasNewGames(ctx context.Context, username string, record store.AnalysisRecord) (bool, error) {
 	now := s.clock().UTC()
 	startYear, startMonth := s.analysisStartMonth(record, now)
 	var window analysis.Window
@@ -407,6 +426,11 @@ func (s *Server) hasNewGames(ctx context.Context, username string, known map[str
 	if months > maxRefreshMonths {
 		return true, nil
 	}
+	coverage := coverageEnd(record)
+	if coverage.IsZero() {
+		return true, nil
+	}
+
 	year, month := startYear, startMonth
 	for range months {
 		games, err := s.upstream.MonthGames(ctx, username, year, month)
@@ -430,13 +454,36 @@ func (s *Server) hasNewGames(ctx context.Context, username string, known map[str
 			if strings.TrimSpace(game.PGN) == "" {
 				continue
 			}
-			if _, ok := known[game.URL]; !ok {
+			if game.EndTime == 0 {
+				return true, nil
+			}
+			if time.Unix(game.EndTime, 0).UTC().After(coverage) {
 				return true, nil
 			}
 		}
 		year, month = nextMonth(year, month)
 	}
 	return false, nil
+}
+
+// coverageEnd returns the exclusive upper bound of games already covered by a
+// published card. data_through is the exact latest fact; a date-only window is
+// extended to the next midnight so the whole stored day counts as covered.
+func coverageEnd(record store.AnalysisRecord) time.Time {
+	if record.DataThrough != nil {
+		return record.DataThrough.UTC()
+	}
+	var window analysis.Window
+	if err := json.Unmarshal(record.Window, &window); err != nil {
+		return time.Time{}
+	}
+	if to, err := time.Parse(time.RFC3339, window.To); err == nil {
+		return to
+	}
+	if to, err := time.Parse("2006-01-02", window.To); err == nil {
+		return to.AddDate(0, 0, 1)
+	}
+	return time.Time{}
 }
 
 // analysisStartMonth returns the month of the latest game the stored analysis

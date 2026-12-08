@@ -62,6 +62,3 @@ SELECT count(*) FROM game_facts WHERE player_id = @player_id;
 
 -- name: ListPlayersWithFacts :many
 SELECT DISTINCT player_id FROM game_facts ORDER BY player_id;
-
--- name: ListGameURLsByPlayer :many
-SELECT game_url FROM game_facts WHERE player_id = @player_id;

@@ -60,6 +60,26 @@ func TestRedisAnalysisCacheRoundTrip(t *testing.T) {
 	_ = c.Delete(ctx, key+":miss")
 }
 
+func TestRedisAnalysisCacheSetIfAbsent(t *testing.T) {
+	r := testRedis(t)
+	ctx := context.Background()
+	c := NewAnalyses(r, time.Minute)
+	key := AnalysisKey(1, 2, 3, "SetIfAbsentUser")
+	_ = c.Delete(ctx, key)
+
+	if err := c.Set(ctx, key, []byte("published")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetIfAbsent(ctx, key, []byte("read-through")); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := c.Get(ctx, key)
+	if err != nil || !ok || string(got) != "published" {
+		t.Fatalf("Get() = %q %v %v, want published value", got, ok, err)
+	}
+	_ = c.Delete(ctx, key)
+}
+
 func TestRedisLimiterFixedWindow(t *testing.T) {
 	r := testRedis(t)
 	ctx := context.Background()

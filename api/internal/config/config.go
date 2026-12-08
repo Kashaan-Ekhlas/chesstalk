@@ -145,6 +145,24 @@ func (c Config) Validate() error {
 	if c.JobVisibilityTimeout <= 0 {
 		problems = append(problems, errors.New("JOB_VISIBILITY_TIMEOUT must be positive"))
 	}
+	if c.RateLimitPerMinute < 1 {
+		problems = append(problems, errors.New("RATE_LIMIT_PER_MINUTE must be positive"))
+	}
+	if c.RateLimitStrictPerMinute < 1 {
+		problems = append(problems, errors.New("RATE_LIMIT_STRICT_PER_MINUTE must be positive"))
+	}
+	if c.RateLimitChatPerMinute < 1 {
+		problems = append(problems, errors.New("RATE_LIMIT_CHAT_PER_MINUTE must be positive"))
+	}
+	if c.CacheTTL <= 0 {
+		problems = append(problems, errors.New("ANALYSIS_CACHE_TTL must be positive"))
+	}
+	if c.StaleAfter <= 0 {
+		problems = append(problems, errors.New("ANALYSIS_STALE_AFTER must be positive"))
+	}
+	if c.RefreshCooldown <= 0 {
+		problems = append(problems, errors.New("REFRESH_COOLDOWN must be positive"))
+	}
 	if c.JobMaxAttempts < 1 {
 		problems = append(problems, errors.New("JOB_MAX_ATTEMPTS must be positive"))
 	}

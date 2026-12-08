@@ -27,7 +27,6 @@ type Store interface {
 	InsertFeedback(ctx context.Context, message string, rating *int) (int64, error)
 	GetPlayerByUsername(ctx context.Context, username string) (store.Player, error)
 	LatestAnalysis(ctx context.Context, playerID int64) (store.AnalysisRecord, error)
-	KnownGameURLs(ctx context.Context, playerID int64) (map[string]struct{}, error)
 	EnqueueJob(ctx context.Context, in store.EnqueueInput) (store.Job, error)
 	GetJob(ctx context.Context, id int64) (store.Job, error)
 }
@@ -35,7 +34,7 @@ type Store interface {
 // AnalysisCache is the read-through cache used by analysis and compare reads.
 type AnalysisCache interface {
 	Get(ctx context.Context, key string) ([]byte, bool, error)
-	Set(ctx context.Context, key string, body []byte) error
+	SetIfAbsent(ctx context.Context, key string, body []byte) error
 	Delete(ctx context.Context, key string) error
 	MarkMissing(ctx context.Context, key string) error
 	Missing(ctx context.Context, key string) (bool, error)
@@ -169,7 +168,12 @@ func (s *Server) rateLimitPOST(next http.Handler) http.Handler {
 // unavailable: LLM-cost and upstream-triggering routes refuse rather than run
 // unmetered.
 func (s *Server) allow(w http.ResponseWriter, r *http.Request, bucket string, limit int, failClosed bool) bool {
-	if s.limiter == nil || limit <= 0 {
+	if limit <= 0 || s.limiter == nil {
+		if failClosed {
+			writeError(w, http.StatusServiceUnavailable, "rate_limiter_unavailable",
+				"Rate limiting is unavailable; try again shortly.", nil)
+			return false
+		}
 		return true
 	}
 	result, err := s.limiter.Allow(r.Context(), bucket, clientIP(r), limit)

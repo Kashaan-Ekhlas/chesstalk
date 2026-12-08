@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/analysis"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
 )
@@ -24,19 +25,14 @@ type fakeStore struct {
 	analysisErr    error
 	playersByName  map[string]store.Player
 	analysesByName map[string]store.AnalysisRecord
-	known          map[string]struct{}
-	knownErr       error
 	job            store.Job
 	jobErr         error
 	enqueued       *store.EnqueueInput
 	enqueueErr     error
 	feedbackCall   int
 	playerCalls    atomic.Int32
-	playerDelay    time.Duration
-}
-
-func (f *fakeStore) KnownGameURLs(context.Context, int64) (map[string]struct{}, error) {
-	return f.known, f.knownErr
+	playerStarted  chan struct{}
+	playerRelease  chan struct{}
 }
 
 func (f *fakeStore) Ping(context.Context) error { return nil }
@@ -48,8 +44,14 @@ func (f *fakeStore) InsertFeedback(context.Context, string, *int) (int64, error)
 
 func (f *fakeStore) GetPlayerByUsername(_ context.Context, username string) (store.Player, error) {
 	f.playerCalls.Add(1)
-	if f.playerDelay > 0 {
-		time.Sleep(f.playerDelay)
+	if f.playerStarted != nil {
+		select {
+		case f.playerStarted <- struct{}{}:
+		default:
+		}
+	}
+	if f.playerRelease != nil {
+		<-f.playerRelease
 	}
 	if f.playersByName != nil {
 		player, ok := f.playersByName[strings.ToLower(username)]
@@ -95,9 +97,12 @@ func (f *fakeStore) GetJob(context.Context, int64) (store.Job, error) {
 
 func apiServer(st Store) *Server {
 	return New(config.Config{
-		CORSOrigins:    []string{"http://localhost:3000"},
-		JobMaxAttempts: 3,
-	}, slog.New(slog.DiscardHandler), st)
+		CORSOrigins:              []string{"http://localhost:3000"},
+		JobMaxAttempts:           3,
+		RateLimitPerMinute:       100,
+		RateLimitStrictPerMinute: 5,
+	}, slog.New(slog.DiscardHandler), st,
+		WithRateLimiter(&fakeLimiter{result: cache.Limit{Allowed: true}}))
 }
 
 func doRequest(t *testing.T, s *Server, method, path string) *httptest.ResponseRecorder {

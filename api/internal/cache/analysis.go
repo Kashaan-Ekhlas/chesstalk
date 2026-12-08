@@ -48,6 +48,20 @@ func (a *Analyses) Set(ctx context.Context, key string, body []byte) error {
 	return a.r.Delete(ctx, key+":miss")
 }
 
+// SetIfAbsent fills a cache miss without overwriting a value published by a
+// worker in the meantime. Read-through fills use this so a slow API read can
+// never replace a newer completed analysis.
+func (a *Analyses) SetIfAbsent(ctx context.Context, key string, body []byte) error {
+	ok, err := a.r.SetNX(ctx, key, body, a.ttl)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	return a.r.Delete(ctx, key+":miss")
+}
+
 // Delete removes an analysis.
 func (a *Analyses) Delete(ctx context.Context, key string) error {
 	return a.r.Delete(ctx, key)
