@@ -50,7 +50,7 @@ Request flow (analyse):
 `POST /api/v1/players/{u}/analyze` -> existing analysis (200) or enqueue job (202)
 -> worker claims job (`FOR UPDATE SKIP LOCKED`) -> serial PubAPI fetch -> parse PGN -> upsert
 `game_facts` -> pure scoring -> optional insights -> `analyses` row -> Redis cache.
-`GET /jobs/{id}` exposes progress; the UI polls.
+`GET /jobs/{id}` exposes progress; the UI polls. `endpoints.md` is the public API reference.
 
 ## Decisions Log
 
