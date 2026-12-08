@@ -19,8 +19,25 @@ All responses are JSON. Errors use the envelope
 | `POST` | `/api/v1/players/{username}/analyze` | Returns the current analysis (`200`) or enqueues an analysis job (`202`). The job is deduplicated per player. Strict rate limit; fails closed if the limiter is unavailable. |
 | `POST` | `/api/v1/players/{username}/refresh` | Cheaply re-checks Chess.com for new games. Returns `200 {"status":"up_to_date"}` when nothing changed or `202` with a job when it did. Enforces a per-player cooldown (`429` with `can_refresh_at`). |
 | `GET` | `/api/v1/players/{username}/analysis` | Returns the newest published analysis for a player. Includes response-only freshness fields `stale` and `can_refresh_at`. Returns `404` until a card exists. |
+| `POST` | `/api/v1/players/{username}/chat` | Streams a scoped coach answer over SSE. Body: `{"messages":[{"role":"user","content":"..."}]}` with at most 12 recent turns. Returns `409` until the player is analysed, `503` when no LLM is configured, and `429` on the chat rate limit or daily cap. Strict rate limit; fails closed without Redis. |
 
 `username` is the public Chess.com username: 2-25 letters, digits, `_` or `-`, case-insensitive.
+
+### Coach SSE events
+
+The response is `text/event-stream` with a short comment first, then:
+
+```
+event: delta
+data: {"text":"..."}
+
+event: done
+data: {"done":true}
+```
+
+Mid-stream failures send `event: error` with `{"code","message"}` followed by `done`. The server
+trims history, caps each message at 2000 characters and 16 KB of input, and keeps player data in
+a labelled untrusted JSON block. Heartbeat comments are sent every 15 seconds.
 
 ## Compare
 
@@ -54,6 +71,7 @@ claimed by the worker with `FOR UPDATE SKIP LOCKED`.
 | `404` | Unknown player/job, or no published analysis yet. |
 | `409` | Compare is missing one side (`analysis_not_found`). |
 | `410` | The Chess.com account is closed. |
-| `422` | Feedback validation failed. |
-| `429` | Per-IP rate limit or per-player refresh cooldown; see `Retry-After`. |
-| `503` | Redis limiter unavailable on strict routes, or Chess.com is rate limiting the API. |
+| `422` | Feedback validation failed, or the LLM blocked the coach answer. |
+| `429` | Per-IP/per-player limit, chat daily cap, or refresh cooldown; see `Retry-After`. |
+| `502` | The LLM provider failed before streaming started. |
+| `503` | Redis limiter unavailable on strict routes, no LLM configured for chat, or Chess.com is rate limiting the API. |

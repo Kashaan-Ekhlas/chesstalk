@@ -40,6 +40,7 @@ type Config struct {
 
 	GeminiAPIKey string
 	LLMModel     string
+	LLMBaseURL   string
 	LLMDailyCap  int
 	LLMTimeout   time.Duration
 
@@ -79,6 +80,7 @@ func Load() (Config, error) {
 
 		GeminiAPIKey: strings.TrimSpace(env("GEMINI_API_KEY", "")),
 		LLMModel:     env("LLM_MODEL", DefaultLLMModel),
+		LLMBaseURL:   env("LLM_BASE_URL", "https://generativelanguage.googleapis.com"),
 		LLMDailyCap:  intEnv("LLM_DAILY_CAP", 100),
 		LLMTimeout:   durationEnv("LLM_TIMEOUT", 60*time.Second),
 
@@ -128,8 +130,16 @@ func (c Config) Validate() error {
 	if c.LLMModel == "" {
 		problems = append(problems, errors.New("LLM_MODEL must not be empty"))
 	}
+	if parsed, err := url.Parse(c.LLMBaseURL); err != nil {
+		problems = append(problems, fmt.Errorf("LLM_BASE_URL: %w", err))
+	} else if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		problems = append(problems, errors.New("LLM_BASE_URL must be an http or https URL"))
+	}
 	if c.LLMDailyCap < 0 {
 		problems = append(problems, errors.New("LLM_DAILY_CAP must be >= 0"))
+	}
+	if c.LLMTimeout <= 0 {
+		problems = append(problems, errors.New("LLM_TIMEOUT must be positive"))
 	}
 	if c.AnalysisWindowMonths < 1 || c.AnalysisWindowMonths > 24 {
 		problems = append(problems, errors.New("ANALYSIS_WINDOW_MONTHS must be between 1 and 24"))

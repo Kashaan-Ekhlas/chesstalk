@@ -132,6 +132,10 @@ func (f *fakeRepo) UpsertFacts(_ context.Context, playerID int64, facts []analys
 	return nil
 }
 
+func (f *fakeRepo) LatestAnalysis(context.Context, int64) (store.AnalysisRecord, error) {
+	return store.AnalysisRecord{}, store.ErrNotFound
+}
+
 func (f *fakeRepo) ListFacts(context.Context, int64, string) ([]analysis.Fact, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -238,6 +242,22 @@ func TestPipelineAnalyze(t *testing.T) {
 	}
 	if insert.DataThrough == nil || !insert.DataThrough.Equal(time.Unix(200, 0)) {
 		t.Errorf("data through = %v", insert.DataThrough)
+	}
+	if len(insert.Insights) == 0 || string(insert.Insights) == "null" {
+		t.Error("analysis input missing insights")
+	}
+	if insert.PromptVersion == nil || *insert.PromptVersion == "" {
+		t.Error("analysis input missing prompt version")
+	}
+	var storedInsights analysis.Insights
+	if err := json.Unmarshal(insert.Insights, &storedInsights); err != nil {
+		t.Fatalf("decode insights: %v", err)
+	}
+	if storedInsights.AIGenerated {
+		t.Error("template insights marked AI generated")
+	}
+	if storedInsights.Summary == "" || len(storedInsights.TrainingTips) == 0 {
+		t.Errorf("insights = %+v", storedInsights)
 	}
 
 	var analysisResult analysis.PlayerAnalysis

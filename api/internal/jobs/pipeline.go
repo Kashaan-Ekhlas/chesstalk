@@ -18,6 +18,7 @@ import (
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/analysis"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/chesscom"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/coach"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/pgn"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
@@ -85,14 +86,15 @@ type AnalyzeResult struct {
 // Pipeline fetches a player's recent games, extracts facts, scores them and
 // persists an analysis snapshot.
 type Pipeline struct {
-	cfg     config.Config
-	repo    Repository
-	up      Upstream
-	scorer  *analysis.Scorer
-	factCfg analysis.FactConfig
-	log     *slog.Logger
-	now     func() time.Time
-	cache   AnalysisCacheWriter
+	cfg      config.Config
+	repo     Repository
+	up       Upstream
+	scorer   *analysis.Scorer
+	factCfg  analysis.FactConfig
+	log      *slog.Logger
+	now      func() time.Time
+	cache    AnalysisCacheWriter
+	insights *coach.Service
 	// runMu serialises whole analyses. Upstream politeness requires one
 	// in-flight request per process, and keeping the pipeline itself single
 	// flight also bounds CPU use and avoids overlapping writes for one player.
@@ -111,11 +113,20 @@ func NewPipeline(cfg config.Config, repo Repository, up Upstream, scorer *analys
 	p := &Pipeline{
 		cfg: cfg, repo: repo, up: up, scorer: scorer,
 		factCfg: analysis.DefaultFactConfig(), log: log, now: now,
+		insights: coach.NewService(nil, "", nil, log, now),
 	}
 	if len(caches) > 0 {
 		p.cache = caches[0]
 	}
 	return p
+}
+
+// SetInsights replaces the default template-only insight service with one that
+// can call an LLM. The worker calls this when a key is configured.
+func (p *Pipeline) SetInsights(service *coach.Service) {
+	if service != nil {
+		p.insights = service
+	}
 }
 
 // Analyze runs one complete analysis. Upstream requests stay serial because
@@ -256,6 +267,26 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 		return AnalyzeResult{}, fmt.Errorf("score %q: %w", canonical, err)
 	}
 
+	// Prefer the previous card's prose when the deterministic numbers barely
+	// moved; refresh should not pay for a new LLM call on every no-op update.
+	previous, previousInsights := p.previousInsights(ctx, playerRecord.ID)
+	generated := p.insights.ForAnalysis(ctx, result, previous, previousInsights)
+	result.Insights = &generated
+
+	insightsJSON, err := json.Marshal(result.Insights)
+	if err != nil {
+		return AnalyzeResult{}, fmt.Errorf("marshal insights: %w", err)
+	}
+	var llmModel, promptVersion *string
+	if result.Insights != nil {
+		if result.Insights.PromptVersion != "" {
+			promptVersion = &result.Insights.PromptVersion
+		}
+		if result.Insights.AIGenerated && result.Insights.Model != "" {
+			llmModel = &result.Insights.Model
+		}
+	}
+
 	windowJSON, err := json.Marshal(result.Window)
 	if err != nil {
 		return AnalyzeResult{}, fmt.Errorf("marshal window: %w", err)
@@ -277,6 +308,9 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 		AsOf:            asOf,
 		DataThrough:     &dataThrough,
 		Result:          resultJSON,
+		Insights:        insightsJSON,
+		LLMModel:        llmModel,
+		PromptVersion:   promptVersion,
 	})
 	if err != nil {
 		return AnalyzeResult{}, err
@@ -300,6 +334,40 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 		TimeClass:  primary,
 		Games:      len(facts),
 	}, nil
+}
+
+// latestAnalysisReader is implemented by store.Store. It is optional so small
+// test repositories do not need to provide analysis history.
+type latestAnalysisReader interface {
+	LatestAnalysis(ctx context.Context, playerID int64) (store.AnalysisRecord, error)
+}
+
+// previousInsights returns the last published card and its prose, when the
+// repository can supply them. Missing history is not an error.
+func (p *Pipeline) previousInsights(ctx context.Context, playerID int64) (*analysis.PlayerAnalysis, *analysis.Insights) {
+	reader, ok := p.repo.(latestAnalysisReader)
+	if !ok {
+		return nil, nil
+	}
+	record, err := reader.LatestAnalysis(ctx, playerID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			p.log.WarnContext(ctx, "load previous analysis for insight reuse", slog.Any("error", err))
+		}
+		return nil, nil
+	}
+	var previous analysis.PlayerAnalysis
+	if err := json.Unmarshal(record.Result, &previous); err != nil {
+		p.log.WarnContext(ctx, "decode previous analysis for insight reuse", slog.Any("error", err))
+		return nil, nil
+	}
+	if len(record.Insights) > 0 && string(record.Insights) != "null" {
+		var insights analysis.Insights
+		if err := json.Unmarshal(record.Insights, &insights); err == nil {
+			return &previous, &insights
+		}
+	}
+	return &previous, previous.Insights
 }
 
 func (p *Pipeline) persistPlayer(ctx context.Context, canonical string, profile chesscom.Player) (store.Player, error) {

@@ -17,6 +17,7 @@ import (
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/chesscom"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/llm"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
 )
 
@@ -52,6 +53,11 @@ type Cooldowns interface {
 	Release(ctx context.Context, key string) error
 }
 
+// DailyCap is the shared LLM request budget.
+type DailyCap interface {
+	Allow(ctx context.Context) (bool, error)
+}
+
 // Upstream is the read subset of the Chess.com client needed by refresh.
 // Analyze jobs use the pipeline's own upstream interface.
 type Upstream interface {
@@ -76,6 +82,12 @@ func WithCooldowns(c Cooldowns) Option { return func(s *Server) { s.cooldowns = 
 // WithUpstream enables the refresh endpoint's conditional re-check.
 func WithUpstream(u Upstream) Option { return func(s *Server) { s.upstream = u } }
 
+// WithLLM enables the streaming coach chat.
+func WithLLM(c llm.Client) Option { return func(s *Server) { s.llm = c } }
+
+// WithDailyCap enables the shared LLM request budget.
+func WithDailyCap(c DailyCap) Option { return func(s *Server) { s.dailyCap = c } }
+
 // Server wires the HTTP transport.
 type Server struct {
 	cfg       config.Config
@@ -85,6 +97,8 @@ type Server struct {
 	limiter   RateLimiter
 	cooldowns Cooldowns
 	upstream  Upstream
+	llm       llm.Client
+	dailyCap  DailyCap
 	loads     singleflight.Group
 	clock     func() time.Time
 	handler   http.Handler
@@ -114,12 +128,19 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/players/{username}/analyze", s.analyze)
 	mux.HandleFunc("POST /api/v1/players/{username}/refresh", s.refresh)
 	mux.HandleFunc("GET /api/v1/players/{username}/analysis", s.latestAnalysis)
+	mux.HandleFunc("POST /api/v1/players/{username}/chat", s.chat)
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.jobStatus)
 	mux.HandleFunc("GET /api/v1/compare", s.compare)
 
 	h := envelopeRoutingErrors(mux)
 	h = s.rateLimitPOST(h)
-	h = timeoutMiddleware(30*time.Second, h)
+	h = timeoutMiddlewareFor(func(r *http.Request) time.Duration {
+		// Chat streams tokens, so it needs headroom beyond a normal request.
+		if strings.HasSuffix(r.URL.Path, "/chat") {
+			return 2 * time.Minute
+		}
+		return 30 * time.Second
+	}, h)
 	h = securityHeaders(h)
 	h = cors(s.cfg.CORSOrigins, h)
 	h = accessLog(s.log, h)

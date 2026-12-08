@@ -16,6 +16,7 @@ import (
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/chesscom"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/httpapi"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/llm"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/logging"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
 )
@@ -70,7 +71,11 @@ func run() error {
 		httpapi.WithAnalysisCache(cache.NewAnalyses(redis, cfg.CacheTTL)),
 		httpapi.WithRateLimiter(cache.NewLimiter(redis, time.Minute)),
 		httpapi.WithCooldowns(cache.NewCooldowns(redis)),
+		httpapi.WithDailyCap(cache.NewDailyCap(redis, cfg.LLMDailyCap)),
 	)
+	if llmClient := newLLMClient(cfg, log); llmClient != nil {
+		opts = append(opts, httpapi.WithLLM(llmClient))
+	}
 
 	client, err := chesscom.New(chesscom.Config{
 		BaseURL:   cfg.ChesscomBaseURL,
@@ -115,4 +120,26 @@ func run() error {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
+}
+
+// newLLMClient returns nil when no key is configured. Coach chat is then
+// disabled with a friendly 503, while analysis keeps deterministic insights.
+func newLLMClient(cfg config.Config, log *slog.Logger) llm.Client {
+	if cfg.GeminiAPIKey == "" {
+		log.Info("GEMINI_API_KEY not set; coach chat disabled and insights use templates")
+		return nil
+	}
+	client, err := llm.NewGemini(llm.GeminiConfig{
+		APIKey:  cfg.GeminiAPIKey,
+		Model:   cfg.LLMModel,
+		BaseURL: cfg.LLMBaseURL,
+		Timeout: cfg.LLMTimeout,
+		Log:     log,
+	})
+	if err != nil {
+		log.Warn("gemini client disabled", slog.Any("error", err))
+		return nil
+	}
+	log.Info("gemini client configured", slog.String("model", cfg.LLMModel))
+	return client
 }

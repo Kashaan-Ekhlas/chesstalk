@@ -14,8 +14,10 @@ import (
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/analysis"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/chesscom"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/coach"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/jobs"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/llm"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/logging"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
 )
@@ -75,8 +77,16 @@ func runWorker() error {
 	if err != nil {
 		return fmt.Errorf("create scorer: %w", err)
 	}
-	cacheWriter := openAnalysisCache(ctx, cfg, log)
+	redis := openRedis(ctx, cfg, log)
+	var cacheWriter jobs.AnalysisCacheWriter
+	var dailyCap coach.Cap
+	if redis != nil {
+		defer func() { _ = redis.Close() }()
+		cacheWriter = cache.NewAnalyses(redis, cfg.CacheTTL)
+		dailyCap = cache.NewDailyCap(redis, cfg.LLMDailyCap)
+	}
 	pipeline := jobs.NewPipeline(cfg, st, client, scorer, log, nil, cacheWriter)
+	pipeline.SetInsights(coach.NewService(newLLMClient(cfg, log), cfg.LLMModel, dailyCap, log, nil))
 	worker := jobs.NewWorker(cfg, st, map[string]jobs.Handler{
 		jobs.KindAnalyze: jobs.NewAnalyzeHandler(pipeline),
 	}, log)
@@ -125,7 +135,16 @@ func runReanalyze(args []string) error {
 	if err != nil {
 		return fmt.Errorf("create scorer: %w", err)
 	}
-	reanalyzer := jobs.NewReanalyzer(st, scorer, log, openAnalysisCache(ctx, cfg, log), nil)
+	redis := openRedis(ctx, cfg, log)
+	var cacheWriter jobs.AnalysisCacheWriter
+	var dailyCap coach.Cap
+	if redis != nil {
+		defer func() { _ = redis.Close() }()
+		cacheWriter = cache.NewAnalyses(redis, cfg.CacheTTL)
+		dailyCap = cache.NewDailyCap(redis, cfg.LLMDailyCap)
+	}
+	reanalyzer := jobs.NewReanalyzer(st, scorer, log, cacheWriter, nil)
+	reanalyzer.SetInsights(coach.NewService(newLLMClient(cfg, log), cfg.LLMModel, dailyCap, log, nil))
 	summary, err := reanalyzer.Run(ctx, jobs.ReanalyzeOptions{
 		Username: *username,
 		Force:    *force,
@@ -143,17 +162,39 @@ func runReanalyze(args []string) error {
 	return nil
 }
 
-// openAnalysisCache returns a cache writer. A startup ping failure is only a
-// warning: the writer stays wired so a later Redis recovery does not require a
-// worker restart. Writes fail open with a logged warning while Redis is down.
-func openAnalysisCache(ctx context.Context, cfg config.Config, log *slog.Logger) jobs.AnalysisCacheWriter {
+// openRedis returns a Redis client even if the startup ping fails: cache writes
+// and the LLM cap retry on each use, so a later recovery needs no restart. A
+// malformed URL disables Redis-backed features but never blocks analysis.
+func openRedis(ctx context.Context, cfg config.Config, log *slog.Logger) *cache.Redis {
 	r, err := cache.OpenRedis(cfg.RedisURL)
 	if err != nil {
-		log.WarnContext(ctx, "redis url invalid; analysis cache disabled", slog.Any("error", err))
+		log.WarnContext(ctx, "redis url invalid; cache and llm cap disabled", slog.Any("error", err))
 		return nil
 	}
 	if err := r.Ping(ctx); err != nil {
-		log.WarnContext(ctx, "redis unreachable at startup; will retry writes on each job", slog.Any("error", err))
+		log.WarnContext(ctx, "redis unreachable at startup; will retry on each job", slog.Any("error", err))
 	}
-	return cache.NewAnalyses(r, cfg.CacheTTL)
+	return r
+}
+
+// newLLMClient returns nil when no key is configured. The product then uses
+// deterministic template insights and disables coach chat.
+func newLLMClient(cfg config.Config, log *slog.Logger) llm.Client {
+	if cfg.GeminiAPIKey == "" {
+		log.Info("GEMINI_API_KEY not set; AI insights use deterministic templates")
+		return nil
+	}
+	client, err := llm.NewGemini(llm.GeminiConfig{
+		APIKey:  cfg.GeminiAPIKey,
+		Model:   cfg.LLMModel,
+		BaseURL: cfg.LLMBaseURL,
+		Timeout: cfg.LLMTimeout,
+		Log:     log,
+	})
+	if err != nil {
+		log.Warn("gemini client disabled", slog.Any("error", err))
+		return nil
+	}
+	log.Info("gemini client configured", slog.String("model", cfg.LLMModel))
+	return client
 }

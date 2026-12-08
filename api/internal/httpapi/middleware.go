@@ -205,9 +205,11 @@ func clientIP(r *http.Request) string {
 	return "unknown"
 }
 
-func timeoutMiddleware(d time.Duration, next http.Handler) http.Handler {
+// timeoutMiddlewareFor picks a deadline per request. Streaming routes need a
+// different bound from ordinary JSON handlers.
+func timeoutMiddlewareFor(deadline func(*http.Request) time.Duration, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), d)
+		ctx, cancel := context.WithTimeout(r.Context(), deadline(r))
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

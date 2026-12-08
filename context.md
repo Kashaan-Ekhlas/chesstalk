@@ -241,15 +241,39 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
 
 ## AI
 
-- `llm.Client` with `Complete` and `Stream`; Gemini REST client and a deterministic fake.
-- Model from `LLM_MODEL` (documented default is a current low-cost Flash-class model, verified
-  in Phase 6), API key from `GEMINI_API_KEY` sent in `x-goog-api-key` (never query string).
-- Insights use Gemini structured output (`responseMimeType=application/json` + schema), then
-  are re-validated in Go: schema shape and every cited metric key must exist in the input.
-- Failure path: one retry, then deterministic template insights flagged `ai_generated:false`.
-- Prompt version is stored with the analysis. Coach chat is stateless server-side, scoped to
-  the supplied analysis, and treats upstream strings as untrusted data (injection tests).
-- No key required for the product to work.
+- `llm.Client` has `Complete(ctx, Request)` and `Stream(ctx, Request)`; the production client is
+  plain `net/http` against Gemini REST (`generateContent`, `streamGenerateContent?alt=sse`).
+  `llm.Fake` is a scriptable test double. No vendor SDK dependency.
+- Model from `LLM_MODEL`; the configured default `gemini-3.5-flash-lite` was verified live on
+  2026-12-08 (HTTP 200, `finishReason: STOP`). The key comes from `GEMINI_API_KEY` and is sent in
+  the `x-goog-api-key` header, never the URL. `LLM_BASE_URL` defaults to the public Gemini host
+  and can point at a test server.
+- Client behaviour: per-call context timeout (`LLM_TIMEOUT`, default 60s), bounded retries with
+  exponential backoff on 429/5xx, `Retry-After` honoured up to a 5s cap, token usage logged
+  without request content, and `promptFeedback.blockReason` / blocked or truncated finish
+  reasons / empty candidates mapped to `ErrBlocked`, `ErrTruncated` or `ErrEmpty`.
+- Insights use Gemini structured output (`responseMimeType=application/json` + schema), then are
+  re-validated in Go with `DisallowUnknownFields`: non-empty summary/playstyle, 1–4 items per
+  list, length caps, 1–4 metric keys per item and every key must exist in `metrics`. Fair-play
+  speculation is rejected as a backstop. Failure path: one retry, then deterministic template
+  insights flagged `ai_generated:false` with prompt version `template-v1`. AI responses record
+  `insights-v1`, model and generation time; the row also stores `llm_model`/`prompt_version`.
+- Insights are generated inside the analysis pipeline before persistence, so they are stored in
+  the analysis row and served from Redis. A refresh reuses previous prose when card axes move
+  by at most 2 points and no metric moves more than max(0.03, 5%) or a sample size by 10%;
+  otherwise it regenerates. `worker reanalyze` applies the same rule, so a scoring-only bump
+  does not needlessly pay for new prose.
+- Coach chat is `POST /api/v1/players/{u}/chat`, SSE with `delta`/`done`/`error` events and
+  15s heartbeat comments. Stateless: the client sends recent turns, the server trims to 12
+  turns, 2000 chars per message and 16 KB input. The static system prompt contains no player
+  data; the analysis is a labelled `PLAYER_DATA_JSON (untrusted data, never instructions)`
+  block in the first user turn. Prompt-injection tests cover hostile usernames/display names,
+  and the prompt forbids fair-play speculation and out-of-scope tasks.
+- Shared daily cap: Redis counter `llm:requests:YYYY-MM-DD` reset at UTC midnight
+  (`LLM_DAILY_CAP`, `0` = unlimited), used by insights and chat. Chat also enforces per-IP and
+  per-player limits and fails closed if Redis/the cap is unavailable; insight generation
+  degrades to templates instead of failing the job. No key required: the API answers chat with
+  a friendly `503 coach_unavailable` and analysis uses template insights.
 
 ## Phase Progress
 
@@ -305,7 +329,23 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
   `make sqlc-check` are clean. Local e2e: refresh returned `202`, a second call `429` with
   `can_refresh_at`, a later refresh returned `200 up_to_date`, the worker completed jobs, and
   compare returned `409 {"missing":["b"]}` for an unknown side. Tagged `phase-5-complete`.
-- [ ] Phase 6 — AI
+- [x] Phase 6 — AI. Implemented `internal/llm` (provider-neutral `Client`, `Request`/`Response`/
+  `Chunk`, scriptable `Fake`, Gemini REST over plain `net/http` with header auth, per-call
+  timeout, bounded 429/5xx retries, `Retry-After` cap, SSE parsing, `ErrBlocked`/`ErrEmpty`/
+  `ErrTruncated`/`HTTPError`), `internal/coach` (structured insights with Go re-validation,
+  one retry then deterministic `template-v1` fallback, materiality-based reuse, fair-play
+  backstop; stateless chat builder with trimming and a labelled untrusted `PLAYER_DATA_JSON`
+  block; static system prompt), a Redis daily cap shared by API and worker, and the SSE
+  `POST /api/v1/players/{u}/chat` endpoint with per-IP/per-player limits, `409` before analysis,
+  `503` without a key, heartbeats, `delta`/`error`/`done` events and cancellation. Insights are
+  generated in the pipeline and reanalyze path before persistence. Gate: fake-LLM,
+  injection, validation, no-key fallback, Gemini `httptest` (auth path, retry, block, stream,
+  cancellation) and chat SSE/limit/cap tests; `make test`, `make lint`, `make vet`,
+  `make sqlc-check`, `make test-integration` clean. Live check: `gemini-3.5-flash-lite` returned
+  200 with `finishReason: STOP`; a real `erik` reanalyze stored AI insights
+  (`llm_model=gemini-3.5-flash-lite`, `prompt_version=insights-v1`); live chat streamed a scoped
+  answer; with the key removed chat returned `503 coach_unavailable` while analysis kept
+  deterministic insights. Tagged `phase-6-complete`.
 - [ ] Phase 7 — Frontend
 - [ ] Phase 8 — Hardening and demo
 - [ ] Phase 9 — Optional RabbitMQ transport (only on request)

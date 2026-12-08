@@ -145,6 +145,7 @@ func phase5Server(st Store, opts ...Option) *Server {
 		JobMaxAttempts:           3,
 		RateLimitPerMinute:       100,
 		RateLimitStrictPerMinute: 5,
+		RateLimitChatPerMinute:   10,
 		RefreshCooldown:          time.Hour,
 		StaleAfter:               24 * time.Hour,
 	}, slog.New(slog.DiscardHandler), st, all...)

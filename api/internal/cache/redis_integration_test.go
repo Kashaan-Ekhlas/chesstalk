@@ -80,6 +80,32 @@ func TestRedisAnalysisCacheSetIfAbsent(t *testing.T) {
 	_ = c.Delete(ctx, key)
 }
 
+func TestRedisDailyCap(t *testing.T) {
+	r := testRedis(t)
+	ctx := context.Background()
+	fixed := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	cap := NewDailyCap(r, 2)
+	cap.now = func() time.Time { return fixed }
+	key := "llm:requests:2026-12-08"
+	_ = r.Delete(ctx, key)
+	t.Cleanup(func() { _ = r.Delete(ctx, key) })
+
+	for i := 1; i <= 3; i++ {
+		allowed, err := cap.Allow(ctx)
+		if err != nil {
+			t.Fatalf("Allow() %d error = %v", i, err)
+		}
+		if want := i <= 2; allowed != want {
+			t.Errorf("Allow() %d = %v, want %v", i, allowed, want)
+		}
+	}
+
+	unlimited := NewDailyCap(r, 0)
+	if allowed, err := unlimited.Allow(ctx); err != nil || !allowed {
+		t.Errorf("unlimited Allow() = %v %v", allowed, err)
+	}
+}
+
 func TestRedisLimiterFixedWindow(t *testing.T) {
 	r := testRedis(t)
 	ctx := context.Background()

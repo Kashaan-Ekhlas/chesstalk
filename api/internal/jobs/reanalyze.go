@@ -11,6 +11,7 @@ import (
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/analysis"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/coach"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
 )
 
@@ -45,11 +46,12 @@ type ReanalyzeSummary struct {
 // Reanalyzer recomputes stored analyses from persisted game facts when the
 // scoring rules change. It never contacts Chess.com.
 type Reanalyzer struct {
-	repo   ReanalyzeRepository
-	scorer *analysis.Scorer
-	cache  AnalysisCacheWriter
-	log    *slog.Logger
-	now    func() time.Time
+	repo     ReanalyzeRepository
+	scorer   *analysis.Scorer
+	cache    AnalysisCacheWriter
+	insights *coach.Service
+	log      *slog.Logger
+	now      func() time.Time
 }
 
 // NewReanalyzer wires a rescoring pass.
@@ -61,7 +63,18 @@ func NewReanalyzer(repo ReanalyzeRepository, scorer *analysis.Scorer, log *slog.
 	if now == nil {
 		now = time.Now
 	}
-	return &Reanalyzer{repo: repo, scorer: scorer, cache: writer, log: log, now: now}
+	return &Reanalyzer{
+		repo: repo, scorer: scorer, cache: writer, log: log, now: now,
+		insights: coach.NewService(nil, "", nil, log, now),
+	}
+}
+
+// SetInsights lets a rescore regenerate prose when the card moved and an LLM is
+// configured. Without it, existing template or AI text is reused.
+func (r *Reanalyzer) SetInsights(service *coach.Service) {
+	if service != nil {
+		r.insights = service
+	}
 }
 
 // Run rescoring every matching player. A player is skipped when the stored
@@ -147,6 +160,13 @@ func (r *Reanalyzer) reanalyzePlayer(ctx context.Context, player store.Player, o
 	if err := json.Unmarshal(latest.Result, &previous); err != nil {
 		return outcomeCurrent, fmt.Errorf("decode previous analysis: %w", err)
 	}
+	previousInsights := previous.Insights
+	if len(latest.Insights) > 0 && string(latest.Insights) != "null" {
+		var stored analysis.Insights
+		if err := json.Unmarshal(latest.Insights, &stored); err == nil {
+			previousInsights = &stored
+		}
+	}
 	facts, err := r.repo.ListFacts(ctx, player.ID, previous.Window.TimeClass)
 	if err != nil {
 		return outcomeCurrent, fmt.Errorf("list facts: %w", err)
@@ -176,6 +196,21 @@ func (r *Reanalyzer) reanalyzePlayer(ctx context.Context, player store.Player, o
 	if err != nil {
 		return outcomeCurrent, fmt.Errorf("rescore: %w", err)
 	}
+	generated := r.insights.ForAnalysis(ctx, result, &previous, previousInsights)
+	result.Insights = &generated
+	insightsJSON, err := json.Marshal(result.Insights)
+	if err != nil {
+		return outcomeCurrent, fmt.Errorf("marshal insights: %w", err)
+	}
+	var llmModel, promptVersion *string
+	if result.Insights != nil {
+		if result.Insights.PromptVersion != "" {
+			promptVersion = &result.Insights.PromptVersion
+		}
+		if result.Insights.AIGenerated && result.Insights.Model != "" {
+			llmModel = &result.Insights.Model
+		}
+	}
 	windowJSON, err := json.Marshal(result.Window)
 	if err != nil {
 		return outcomeCurrent, fmt.Errorf("marshal window: %w", err)
@@ -199,6 +234,9 @@ func (r *Reanalyzer) reanalyzePlayer(ctx context.Context, player store.Player, o
 		AsOf:            r.now().UTC(),
 		DataThrough:     dataThrough,
 		Result:          resultJSON,
+		Insights:        insightsJSON,
+		LLMModel:        llmModel,
+		PromptVersion:   promptVersion,
 	}); err != nil {
 		return outcomeCurrent, err
 	}
