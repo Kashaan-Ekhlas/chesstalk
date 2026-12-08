@@ -35,7 +35,7 @@ export default function HomePage() {
           </button>
         </form>
         <p className="mt-4 text-sm text-egghead-dim">
-          No login required. Public data is used for analysis
+          No login required. Public data is used for analysis.
         </p>
       </section>
       <section
