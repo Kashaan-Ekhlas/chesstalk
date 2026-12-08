@@ -209,6 +209,12 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 	facts := make([]analysis.Fact, 0, len(reused)+len(extracted))
 	facts = append(facts, reused...)
 	facts = append(facts, extracted...)
+	sort.SliceStable(facts, func(i, j int) bool {
+		if facts[i].EndTime.Equal(facts[j].EndTime) {
+			return facts[i].GameURL < facts[j].GameURL
+		}
+		return facts[i].EndTime.Before(facts[j].EndTime)
+	})
 	if len(facts) == 0 {
 		return AnalyzeResult{}, fmt.Errorf("%w for %q", ErrNoGames, canonical)
 	}

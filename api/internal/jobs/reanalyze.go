@@ -93,6 +93,9 @@ func (r *Reanalyzer) Run(ctx context.Context, opts ReanalyzeOptions) (ReanalyzeS
 
 		outcome, err := r.reanalyzePlayer(ctx, player, opts)
 		if err != nil {
+			if ctx.Err() != nil {
+				return summary, ctx.Err()
+			}
 			r.log.ErrorContext(ctx, "reanalyze player",
 				slog.Int64("player_id", playerID), slog.Any("error", err))
 			summary.Failed++
@@ -110,6 +113,9 @@ func (r *Reanalyzer) Run(ctx context.Context, opts ReanalyzeOptions) (ReanalyzeS
 		}
 	}
 	summary.ElapsedMS = r.now().Sub(started).Milliseconds()
+	if err := ctx.Err(); err != nil {
+		return summary, err
+	}
 	return summary, nil
 }
 
@@ -145,7 +151,7 @@ func (r *Reanalyzer) reanalyzePlayer(ctx context.Context, player store.Player, o
 	if err != nil {
 		return outcomeCurrent, fmt.Errorf("list facts: %w", err)
 	}
-	facts = withinWindow(facts, previous.Window)
+	facts = withinWindow(facts, previous.Window, latest.DataThrough)
 	if len(facts) == 0 {
 		return outcomeNoFacts, nil
 	}
@@ -207,25 +213,46 @@ func (r *Reanalyzer) reanalyzePlayer(ctx context.Context, player store.Player, o
 }
 
 // withinWindow drops stored facts outside the previous analysis window so a
-// rescore sees the same slice of history the card was built from.
-func withinWindow(facts []analysis.Fact, window analysis.Window) []analysis.Fact {
+// rescore sees the same slice of history the card was built from. When the
+// card records an exact data-through timestamp it is used as an inclusive
+// upper bound, so a fact saved by a later failed job cannot leak in.
+func withinWindow(facts []analysis.Fact, window analysis.Window, dataThrough *time.Time) []analysis.Fact {
 	from, err := time.Parse(time.RFC3339, window.From)
 	if err != nil {
 		from, err = time.Parse("2006-01-02", window.From)
 	}
-	to, toErr := time.Parse(time.RFC3339, window.To)
-	if toErr != nil {
-		to, toErr = time.Parse("2006-01-02", window.To)
-		to = to.AddDate(0, 0, 1) // the stored To is a date; include that day
-	}
-	if err != nil || toErr != nil {
+	if err != nil {
 		return facts
 	}
+
+	var (
+		upper     time.Time
+		inclusive bool
+	)
+	if dataThrough != nil {
+		upper, inclusive = dataThrough.UTC(), true
+	} else if to, err := time.Parse(time.RFC3339, window.To); err == nil {
+		upper = to
+	} else if to, err := time.Parse("2006-01-02", window.To); err == nil {
+		upper, inclusive = to.AddDate(0, 0, 1), false // include the whole stored day
+	} else {
+		return facts
+	}
+
 	out := make([]analysis.Fact, 0, len(facts))
 	for i := range facts {
-		if !facts[i].EndTime.Before(from) && facts[i].EndTime.Before(to) {
-			out = append(out, facts[i])
+		fact := facts[i]
+		if fact.EndTime.Before(from) {
+			continue
 		}
+		if inclusive {
+			if fact.EndTime.After(upper) {
+				continue
+			}
+		} else if !fact.EndTime.Before(upper) {
+			continue
+		}
+		out = append(out, fact)
 	}
 	return out
 }

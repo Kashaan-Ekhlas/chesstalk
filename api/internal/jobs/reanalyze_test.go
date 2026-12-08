@@ -75,6 +75,7 @@ func reanalyzeFixture(t *testing.T, scoringVersion, featuresVersion int) (*fakeR
 			5: {
 				PlayerID: 5, SchemaVersion: analysis.SchemaVersion,
 				ScoringVersion: scoringVersion, FeaturesVersion: featuresVersion, Result: body,
+				DataThrough: ptrTime(time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)),
 			},
 		},
 		facts: map[int64][]analysis.Fact{
@@ -157,5 +158,31 @@ func TestReanalyzeUsernameFilter(t *testing.T) {
 	}
 	if summary.Rescored != 0 || len(repo.inserted) != 0 {
 		t.Errorf("summary = %+v inserted = %d", summary, len(repo.inserted))
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
+
+func TestReanalyzeExcludesFactsAfterDataThrough(t *testing.T) {
+	repo, reanalyzer := reanalyzeFixture(t, analysis.ScoringVersion-1, analysis.FeaturesVersion)
+	repo.facts[5] = append(repo.facts[5], analysis.Fact{
+		GameURL: "https://c/later", EndTime: time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC),
+		TimeClass: "blitz", Color: analysis.White, Result: analysis.Win,
+		FeaturesVersion: analysis.FeaturesVersion,
+	})
+
+	summary, err := reanalyzer.Run(context.Background(), ReanalyzeOptions{})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if summary.Rescored != 1 || len(repo.inserted) != 1 {
+		t.Fatalf("summary = %+v inserted = %d", summary, len(repo.inserted))
+	}
+	var result analysis.PlayerAnalysis
+	if err := json.Unmarshal(repo.inserted[0].Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Window.GamesAnalyzed != 1 {
+		t.Errorf("games analyzed = %d, want 1", result.Window.GamesAnalyzed)
 	}
 }

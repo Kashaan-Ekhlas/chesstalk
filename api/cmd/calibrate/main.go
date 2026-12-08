@@ -230,6 +230,9 @@ func (c *captureRepo) UpsertPlayer(_ context.Context, in store.PlayerInput) (sto
 
 func (c *captureRepo) UpsertFacts(context.Context, int64, []analysis.Fact) error { return nil }
 
+// ListFacts is intentionally empty: calibration always wants a fresh fetch and
+// extraction. An empty result only disables reuse, so every game is extracted
+// and scored for that run.
 func (c *captureRepo) ListFacts(context.Context, int64, string) ([]analysis.Fact, error) {
 	return nil, nil
 }

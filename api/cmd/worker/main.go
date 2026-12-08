@@ -143,19 +143,17 @@ func runReanalyze(args []string) error {
 	return nil
 }
 
-// openAnalysisCache returns a cache writer, or nil when Redis is unavailable.
-// The product must keep working without Redis; the API then falls back to
-// Postgres for reads.
+// openAnalysisCache returns a cache writer. A startup ping failure is only a
+// warning: the writer stays wired so a later Redis recovery does not require a
+// worker restart. Writes fail open with a logged warning while Redis is down.
 func openAnalysisCache(ctx context.Context, cfg config.Config, log *slog.Logger) jobs.AnalysisCacheWriter {
 	r, err := cache.OpenRedis(cfg.RedisURL)
 	if err != nil {
-		log.WarnContext(ctx, "redis disabled for analysis cache", slog.Any("error", err))
+		log.WarnContext(ctx, "redis url invalid; analysis cache disabled", slog.Any("error", err))
 		return nil
 	}
 	if err := r.Ping(ctx); err != nil {
-		log.WarnContext(ctx, "redis unavailable; analysis cache disabled", slog.Any("error", err))
-		_ = r.Close()
-		return nil
+		log.WarnContext(ctx, "redis unreachable at startup; will retry writes on each job", slog.Any("error", err))
 	}
 	return cache.NewAnalyses(r, cfg.CacheTTL)
 }
