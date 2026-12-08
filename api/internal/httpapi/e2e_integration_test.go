@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/analysis"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/chesscom"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/config"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/jobs"
@@ -102,13 +103,15 @@ func e2eStore(t *testing.T) *store.Store {
 func TestE2EAnalyzeAndFetch(t *testing.T) {
 	st := e2eStore(t)
 	cfg := config.Config{
-		CORSOrigins:          []string{"http://localhost:3000"},
-		JobMaxAttempts:       2,
-		JobPollInterval:      5 * time.Millisecond,
-		JobVisibilityTimeout: 2 * time.Second,
-		WorkerConcurrency:    1,
-		AnalysisWindowMonths: 1,
-		AnalysisMaxGames:     100,
+		CORSOrigins:              []string{"http://localhost:3000"},
+		JobMaxAttempts:           2,
+		JobPollInterval:          5 * time.Millisecond,
+		JobVisibilityTimeout:     2 * time.Second,
+		WorkerConcurrency:        1,
+		AnalysisWindowMonths:     1,
+		AnalysisMaxGames:         100,
+		RateLimitPerMinute:       100,
+		RateLimitStrictPerMinute: 5,
 	}
 	log := slog.New(slog.DiscardHandler)
 	scorer, err := analysis.DefaultScorer()
@@ -131,7 +134,8 @@ func TestE2EAnalyzeAndFetch(t *testing.T) {
 		}
 	}()
 
-	server := httptest.NewServer(New(cfg, log, st).Handler())
+	server := httptest.NewServer(New(cfg, log, st,
+		WithRateLimiter(&fakeLimiter{result: cache.Limit{Allowed: true}})).Handler())
 	defer server.Close()
 
 	resp, err := http.Post(server.URL+"/api/v1/players/"+e2eUsername+"/analyze", "application/json", http.NoBody)

@@ -5,8 +5,10 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -52,30 +54,46 @@ func TestJobQueueConcurrentClaim(t *testing.T) {
 		}
 	}
 
-	var mu sync.Mutex
-	claimed := make(map[int64]int)
+	var (
+		mu      sync.Mutex
+		claimed = make(map[int64]int)
+	)
+	var remaining atomic.Int64
+	remaining.Store(total)
+	deadline := time.Now().Add(10 * time.Second)
+
 	var wg sync.WaitGroup
-	for range 8 {
+	for w := range 8 {
 		wg.Add(1)
-		go func() {
+		go func(w int) {
 			defer wg.Done()
-			for {
-				job, ok, err := st.ClaimJob(ctx, "itest-worker")
+			workerID := fmt.Sprintf("itest-worker-%d", w)
+			for remaining.Load() > 0 {
+				if time.Now().After(deadline) {
+					t.Errorf("timed out with %d jobs unclaimed", remaining.Load())
+					return
+				}
+				job, ok, err := st.ClaimJob(ctx, workerID)
 				if err != nil {
 					t.Errorf("claim: %v", err)
 					return
 				}
 				if !ok {
-					return
+					// Other claimers may hold the only visible queued row via
+					// SKIP LOCKED, so an empty claim is not proof the queue is
+					// drained. Retry until the shared counter reaches zero.
+					time.Sleep(time.Millisecond)
+					continue
 				}
 				mu.Lock()
 				claimed[job.ID]++
 				mu.Unlock()
-				if err := st.CompleteJob(ctx, job.ID, "itest-worker", json.RawMessage(`{}`), json.RawMessage(`{}`)); err != nil {
+				remaining.Add(-1)
+				if err := st.CompleteJob(ctx, job.ID, workerID, json.RawMessage(`{}`), json.RawMessage(`{}`)); err != nil {
 					t.Errorf("complete %d: %v", job.ID, err)
 				}
 			}
-		}()
+		}(w)
 	}
 	wg.Wait()
 
