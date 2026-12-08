@@ -288,20 +288,23 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
   stored card/radar/metrics. CodeRabbit reviewed the phase (base `phase-3-complete`) and reported
   0 findings. Tagged `phase-4-complete`.
 - [x] Phase 5 — Redis, refresh, compare. Implemented: Redis-backed read-through analysis cache
-  keyed by schema/scoring/features/user with a short negative marker and singleflight misses;
-  atomic fixed-window per-IP limiting (strict `analyze`/`refresh` fail closed, reads fail open);
-  per-player `SetNX` refresh cooldown; conditional refresh that revalidates profile/stats/archives
-  and compares the analysed time class only, returning `200 up_to_date` or `202` with a job;
-  `GET /api/v1/compare?a=&b=` returning both current documents or `409` naming the missing side;
-  response metadata `stale` and `can_refresh_at`; stored-fact reuse in the pipeline (only missing
-  games are extracted); and `worker reanalyze` with `-username`/`-force`/`-dry-run`. Gate: unit
-  tests cover cache hit/miss/fail-open, singleflight coalescing, strict fail-closed limits,
-  cooldown and release-on-error, no-op refresh, time-class filtering, old-window refresh, compare
-  missing side, fact reuse, stale-feature re-extraction and reanalyze outcomes; integration tests
-  cover Redis cache/limiter/cooldown. `make test`, `make lint`, `make vet` and `make sqlc-check`
-  are clean. Local e2e: refresh returned `202`, a second call `429` with `can_refresh_at`, the
-  worker completed the job, and compare returned `409 {"missing":["b"]}` for an unknown side.
-  Tagged `phase-5-complete`.
+  keyed by schema/scoring/features/user with a short negative marker, singleflight misses and a
+  conditional (`SetNX`) fill so a slow read cannot overwrite a newer published card; atomic
+  fixed-window per-IP limiting (strict `analyze`/`refresh` fail closed, reads fail open); per-player
+  `SetNX` refresh cooldown; conditional refresh that revalidates profile/stats/archives and
+  compares the analysed time class's coverage (`data_through`) with eligible upstream games,
+  returning `200 up_to_date` or `202` with a job; `GET /api/v1/compare?a=&b=` returning both
+  current documents or `409` naming the missing side; response metadata `stale` and
+  `can_refresh_at`; stored-fact reuse in the pipeline (only missing games are extracted); and
+  `worker reanalyze` with `-username`/`-force`/`-dry-run`. `endpoints.md` documents the public API.
+  Gate: unit tests cover cache hit/miss/fail-open, negative markers, singleflight coalescing,
+  strict fail-closed limits, cooldown and release-on-error, no-op refresh, time-class and variant
+  filtering, old-window refresh, unpublished-fact refresh, compare missing side, fact reuse,
+  stale-feature re-extraction and reanalyze outcomes; integration tests cover Redis
+  cache/limiter/cooldown and the conditional fill. `make test`, `make lint`, `make vet` and
+  `make sqlc-check` are clean. Local e2e: refresh returned `202`, a second call `429` with
+  `can_refresh_at`, a later refresh returned `200 up_to_date`, the worker completed jobs, and
+  compare returned `409 {"missing":["b"]}` for an unknown side. Tagged `phase-5-complete`.
 - [ ] Phase 6 — AI
 - [ ] Phase 7 — Frontend
 - [ ] Phase 8 — Hardening and demo
@@ -310,6 +313,23 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
 Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
+
+### 2026-12-08 — Phase 5 CodeRabbit round (base `phase-4-complete`, 15 findings)
+
+The first pass found 15 issues. Fixed: strict routes now fail closed when the limiter is missing
+or the limit is non-positive, and a malformed `REDIS_URL` is a startup error; the worker keeps
+its cache writer wired after a failed startup ping; read-through fills use `SetNX` so they cannot
+overwrite a newer card; singleflight uses `DoChan` so a disconnected caller stops waiting; the
+cooldown's `can_refresh_at` uses its acquired deadline; refresh bases "new data" on published
+coverage (`data_through`/window end) instead of stored fact URLs, which also handles facts saved
+by a job whose analysis insert failed; a transient `LatestAnalysis` error now returns `500`
+instead of enqueueing blindly; the POST limiter runs inside CORS and the timeout so `429`s are
+readable by browsers; `reanalyze` honours the previous card's exact `data_through` upper bound
+and returns `ctx.Err()` on cancellation; merged reused/extracted facts are sorted before scoring;
+the test suite gained nil-safe and barrier-based assertions. Config now validates positive cache,
+stale, cooldown and rate-limit values. The calibration stub was verified: an empty `ListFacts`
+only disables reuse, so calibration still extracts and scores every game. `endpoints.md` was
+added at the user's request. `go test -race`, `go vet`, `golangci-lint` and `sqlc` drift are clean.
 
 ### 2026-12-07 — Phase 4 CodeRabbit round (base `phase-3-complete`, 0 findings)
 
