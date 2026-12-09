@@ -29,3 +29,6 @@ reports/*.local.md
 .coderabbit-cache/
 .DS_Store
 *.swp
+
+# TypeScript incremental build cache
+web/tsconfig.tsbuildinfo

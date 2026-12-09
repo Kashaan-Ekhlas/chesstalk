@@ -58,7 +58,31 @@ export default function RootLayout({
               </span>
               CHESSTALK
             </Link>
-            <div className="flex items-center gap-4 text-sm">
+
+            <div className="hidden items-center gap-4 text-sm sm:flex">
+              <form action="/player" method="get" className="flex items-center">
+                <label htmlFor="nav-username" className="sr-only">
+                  Chess.com username
+                </label>
+                <input
+                  id="nav-username"
+                  name="username"
+                  required
+                  minLength={2}
+                  maxLength={25}
+                  pattern="[A-Za-z0-9_-]{2,25}"
+                  placeholder="Chess.com username"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-11 w-52 rounded-l-panel border-2 border-r-0 border-brass bg-egghead px-3 text-liquorice placeholder:text-brass/70 focus:border-liquorice"
+                />
+                <button
+                  type="submit"
+                  className="h-11 rounded-r-panel border-2 border-liquorice bg-glaze px-3 font-semibold text-liquorice"
+                >
+                  Analyse
+                </button>
+              </form>
               <Link
                 href="/compare"
                 className="min-h-11 px-2 py-2 hover:text-glaze-bright"
@@ -72,6 +96,58 @@ export default function RootLayout({
                 About
               </Link>
             </div>
+
+            <details className="relative sm:hidden">
+              <summary className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded border-2 border-brass px-3 text-egghead [&::-webkit-details-marker]:hidden">
+                <span aria-hidden="true" className="mr-1">
+                  ☰
+                </span>
+                Menu
+              </summary>
+              <div className="absolute right-0 z-40 mt-2 w-72 rounded-panel border-2 border-brass bg-liquorice p-3 shadow-panel">
+                <form
+                  action="/player"
+                  method="get"
+                  className="flex flex-col gap-2"
+                >
+                  <label htmlFor="mobile-username" className="sr-only">
+                    Chess.com username
+                  </label>
+                  <input
+                    id="mobile-username"
+                    name="username"
+                    required
+                    minLength={2}
+                    maxLength={25}
+                    pattern="[A-Za-z0-9_-]{2,25}"
+                    placeholder="Chess.com username"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="h-12 rounded-panel border-2 border-brass bg-egghead px-3 text-liquorice"
+                  />
+                  <button
+                    type="submit"
+                    className="h-12 rounded-panel border-2 border-liquorice bg-glaze font-semibold text-liquorice"
+                  >
+                    Analyse
+                  </button>
+                </form>
+                <div className="mt-3 flex flex-col">
+                  <Link
+                    href="/compare"
+                    className="min-h-11 border-t border-brass/40 py-2 text-egghead"
+                  >
+                    Compare
+                  </Link>
+                  <Link
+                    href="/about"
+                    className="min-h-11 border-t border-brass/40 py-2 text-egghead"
+                  >
+                    About
+                  </Link>
+                </div>
+              </div>
+            </details>
           </nav>
         </header>
         <main id="main">{children}</main>
@@ -86,6 +162,17 @@ export default function RootLayout({
                 Chess.com Published-Data API
               </a>
               . Not affiliated with Chess.com.
+            </p>
+            <p>
+              Scores are heuristics for insight and fun, not an official rating
+              or a judgement about a person.{" "}
+              <Link
+                href="/about"
+                className="underline decoration-glaze underline-offset-4 hover:text-egghead"
+              >
+                How the card works
+              </Link>
+              .
             </p>
           </div>
         </footer>

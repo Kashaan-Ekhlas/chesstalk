@@ -11,6 +11,7 @@
   --liquorice-soft: #2a1a12;
   --egghead-dim: #d8b485;
   --midori-deep: #1e3d29;
+  --midori-light: #4f8060;
   --glaze-bright: #d98f5f;
   --danger: #a33a2a;
 }
@@ -113,6 +114,211 @@ body {
   color: var(--egghead);
   border: 1px solid var(--brass);
   border-radius: 12px;
+}
+
+/* --- Player card ------------------------------------------------------- */
+
+.player-card {
+  position: relative;
+  width: 100%;
+  max-width: 360px;
+  aspect-ratio: 5 / 7;
+  border: 2px solid;
+  border-radius: 16px;
+  box-shadow:
+    0 18px 40px rgba(26, 15, 10, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  container-type: inline-size;
+}
+
+.player-card-face {
+  position: relative;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  padding: clamp(0.75rem, 4cqi, 1.1rem);
+}
+
+.card-tier-walnut {
+  background: linear-gradient(155deg, #341c0e 0%, #4a2a15 48%, #1a0f0a 100%);
+  border-color: var(--brass);
+  color: var(--egghead);
+}
+
+.card-tier-brass {
+  background: linear-gradient(155deg, #85552c 0%, #6b4423 55%, #4b2f18 100%);
+  border-color: var(--glaze);
+  color: var(--egghead);
+}
+
+.card-tier-ivory {
+  background: linear-gradient(155deg, #f2dfc4 0%, #e8c9a0 60%, #d9b27e 100%);
+  border-color: var(--brass);
+  color: var(--liquorice);
+}
+
+.card-tier-emerald {
+  background: linear-gradient(155deg, #3a7352 0%, #2d5a3d 55%, #1e3d29 100%);
+  border-color: var(--brass);
+  color: var(--egghead);
+}
+
+.card-watermark {
+  position: absolute;
+  right: -2.2rem;
+  bottom: 2.5rem;
+  opacity: 0.07;
+  pointer-events: none;
+}
+
+.card-sheen {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    190px circle at var(--sheen-x, 50%) var(--sheen-y, 0%),
+    rgba(255, 255, 255, 0.22),
+    transparent 65%
+  );
+  transition: opacity 180ms ease-out;
+}
+
+.player-card:hover .card-sheen,
+.player-card:focus-within .card-sheen {
+  opacity: 1;
+}
+
+.card-ribbon {
+  position: absolute;
+  top: 0.55rem;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  border: 1px solid rgba(26, 15, 10, 0.4);
+  border-radius: 999px;
+  background: var(--glaze);
+  padding: 0.1rem 0.55rem;
+  color: var(--liquorice);
+  font-family: var(--font-jetbrains), monospace;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.card-avatar {
+  display: grid;
+  width: 5.4rem;
+  height: 6.4rem;
+  place-items: center;
+  overflow: hidden;
+  border: 3px solid var(--brass);
+  border-radius: 999px 999px 10px 10px;
+  background: rgba(26, 15, 10, 0.28);
+  box-shadow: 0 4px 12px rgba(26, 15, 10, 0.35);
+}
+
+.card-avatar img {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+}
+
+.name-plate {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-top: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  padding: 0.1rem 0.7rem;
+  font-family: var(--font-cinzel), serif;
+  font-size: clamp(0.84rem, 4.4cqi, 1.05rem);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.name-plate::before,
+.name-plate::after {
+  content: "♦";
+  font-size: 0.55rem;
+  opacity: 0.7;
+}
+
+.name-plate span {
+  max-width: 13ch;
+}
+
+.mini-card {
+  display: block;
+  width: 100%;
+  border: 2px solid;
+  border-radius: 16px;
+  padding: 0.9rem;
+  box-shadow: 0 10px 24px rgba(26, 15, 10, 0.4);
+  transition: transform 150ms ease-out;
+}
+
+.mini-card:hover,
+.mini-card:focus-visible {
+  transform: translateY(-3px);
+}
+
+/* --- Analysing and coach motion --------------------------------------- */
+
+.analyzing-squares {
+  position: absolute;
+  inset: 0;
+  background-image: conic-gradient(
+    var(--egghead) 25%,
+    transparent 0 50%,
+    var(--egghead) 0 75%,
+    transparent 0
+  );
+  background-size: 40px 40px;
+  opacity: 0.18;
+}
+
+.analyzing-knight {
+  position: absolute;
+  left: 2px;
+  top: 100px;
+  color: var(--egghead);
+  animation: knight-hop 1.8s ease-in-out infinite;
+}
+
+@keyframes knight-hop {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(38px, -38px);
+  }
+  50% {
+    transform: translate(76px, 0);
+  }
+  75% {
+    transform: translate(114px, -38px);
+  }
+}
+
+.coach-drawer {
+  animation: coach-slide 180ms ease-out;
+}
+
+@keyframes coach-slide {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
 }
 
 .skip-link {

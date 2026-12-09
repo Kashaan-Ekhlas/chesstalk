@@ -17,6 +17,7 @@ const config: Config = {
         "liquorice-soft": "#2a1a12",
         "egghead-dim": "#d8b485",
         "midori-deep": "#1e3d29",
+        "midori-light": "#4f8060",
         "glaze-bright": "#d98f5f",
         danger: "#a33a2a",
       },

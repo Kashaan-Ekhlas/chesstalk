@@ -1,6 +1,6 @@
 # Chess Profile Analyzer: Project Context
 
-Last updated: 2026-12-07
+Last updated: 2026-12-09
 
 ## Overview
 
@@ -9,7 +9,7 @@ Chess.com player from the official Published-Data API and renders a collectible 
 a six-axis radar, deterministic strengths/weaknesses, an archetype, AI insights (with a
 deterministic fallback) and a streaming "Ask the Coach" chat.
 
-Current state: Phases 0-5 implemented. The repository builds and runs: Go API with stdlib router
+Current state: Phases 0-7 implemented. The repository builds and runs: Go API with stdlib router
 and middleware, Postgres migrations (goose, embedded), SQLC-generated store, Redis/Postgres
 Compose services, API/worker/web containers, CI, lint and Makefile. The PubAPI client is polite
 and live-tested; PGN replay and deterministic per-game fact extraction are implemented with
@@ -18,7 +18,11 @@ radar axes, ATK/DEF/MNT/OVR, tiers, archetypes and deterministic strengths/weakn
 golden analysis fixture and 92% statement coverage. Phase 4 added persistence, the Postgres job
 queue, the worker and calibration. Phase 5 adds the Redis read-through cache (with singleflight),
 per-IP limits, refresh cooldowns and conditional no-op refresh, `GET /compare`, and a
-`worker reanalyze` rescoring pass that reuses stored facts. AI and frontend work remain.
+`worker reanalyze` rescoring pass that reuses stored facts. Phase 6 adds validated Gemini
+insights and SSE coach chat with deterministic fallbacks. Phase 7 ships the full Next.js
+experience: home, player card with radar and evidence, polling analysis screen, streaming coach
+drawer, compare, about, error states and the heuristic/attribution footer. Phase 8 hardening and
+the demo remain.
 
 ## Architecture
 
@@ -54,6 +58,11 @@ Request flow (analyse):
 
 ## Decisions Log
 
+- **2026-12-09 — The browser talks to the API through the Next.js rewrite.** `web/next.config.ts`
+  proxies `/api/*` to the Go service, so the client uses same-origin URLs and needs no CORS or
+  build-time API host. CORS remains configured on the API for other clients.
+- **2026-12-09 — The card never plots unavailable data as zero.** Radar axes carry `available`
+  and `n`, the UI labels missing axes `n/a`, and the accessible table spells out "not available".
 - **2026-12-05 — Monorepo layout `api/` + `web/`.** Keeps the Go service and Next.js dependency
   trees isolated; the Go module sits at `api/` with `cmd/`, `db/`, `internal/` and `testdata/`.
 - **2026-12-07 — Go service directory renamed `backend/` -> `api/`, `sql/` -> `db/`.** Mirrors the
@@ -611,11 +620,15 @@ Never put real secrets in this file.
 
 ## Known Issues / Tech Debt
 
-- Phases 7 (frontend) and 8 (hardening/demo) remain. The per-IP limiter keys
+- Phase 8 (hardening/demo) remains. The per-IP limiter keys
   on `RemoteAddr`; if a reverse proxy is added in front of the API, configure it to preserve
   client addresses or extend `clientIP` to trust a configured proxy header.
-- `web/tsconfig.tsbuildinfo` was generated during early builds and is currently tracked; remove
-  it from the index and ignore generated TS build info in the frontend phase.
+- The home page probes featured analyses directly; a missing card produces one expected 404 in
+  the browser console before the UI hides it. A small `GET /players/featured` endpoint would
+  remove the noise if the list grows.
+- The attack axis reads low (often 33) for very strong blitz players because the calibration
+  bounds for `aggression_index` sit above typical fast-chess values. This is a calibration
+  judgement, not a frontend bug; revisit in Phase 8 with a larger, time-class-aware sample.
 
 ## Open Questions
 
@@ -629,6 +642,17 @@ Never put real secrets in this file.
 
 ## Changelog
 
+- **2026-12-09 — Phase 7 frontend.** Shipped the full Next.js App Router experience against the
+  real API: collectible player card with original SVG pieces and tier styling, accessible
+  hand-rolled radar (single and compare, unavailable axes labelled `n/a`, hidden data table),
+  evidence-linked scouting report, numbers table, as-of/refresh bar with cooldown, polling
+  progress screen, streaming coach drawer with scoped starters, compare page with delta table,
+  about page, 404/error boundaries, skeletons and toasts. Same-origin `/api/v1` via the Next
+  rewrite; no browser CORS. Added the deferred footer attribution and heuristic disclaimer.
+  Component tests cover the card, radar and coach streaming. Verified home, player (cached and
+  cold), analysing, compare, coach and error states in a browser against live data.
+  Why: the product promise is a card you can read at a glance and trust because every number is
+  deterministic and every claim is attributable.
 - **2026-12-09 — Phase 6 AI.** Added the Gemini REST client behind `llm.Client` (header auth,
   retries, SSE, blocked/empty/truncated errors), validated structured insights with deterministic
   template fallback and material-change reuse, a shared Redis daily cap, and SSE coach chat with
