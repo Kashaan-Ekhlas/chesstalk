@@ -77,6 +77,34 @@ func TestLoadRejectsBadWindow(t *testing.T) {
 	}
 }
 
+func TestLoadValidatesLLMBaseURL(t *testing.T) {
+	cases := []struct {
+		name string
+		url  string
+		want string
+	}{
+		{"empty host", "https:///v1", "host"},
+		{"remote http", "http://example.com", "https"},
+		{"bad scheme", "ftp://example.com", "http or https"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv("LLM_BASE_URL", tc.url)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Load() error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	setValidEnv(t)
+	t.Setenv("LLM_BASE_URL", "http://127.0.0.1:9999")
+	if _, err := Load(); err != nil {
+		t.Fatalf("loopback base URL rejected: %v", err)
+	}
+}
+
 func TestDurationFallback(t *testing.T) {
 	t.Setenv("X_DURATION", "not-a-duration")
 	if got := durationEnv("X_DURATION", 3*time.Second); got != 3*time.Second {

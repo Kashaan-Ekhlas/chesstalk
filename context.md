@@ -354,6 +354,60 @@ Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
 
+### 2026-12-09 — Phase 6 CodeRabbit round (base `phase-5-complete`, 8 findings)
+
+The CLI reported `outcome: failed` because repository context was unavailable, but it returned a
+complete finding set; all code findings were triaged against the committed tree.
+
+- **Major — daily cap reserved once for two attempts (`coach/insights.go`).** Accepted and fixed:
+  the `Allow` call moved inside the completion loop, immediately before each `Complete`, so an
+  invalid first response and its retry consume two units. Added a budget test where only one unit
+  is available and the second attempt is refused; the template fallback is used.
+- **Minor — `LLM_BASE_URL` can have an empty host or remote plain HTTP (`config.go`).** Accepted
+  and fixed: the URL must have a host, and `http` is allowed only for loopback so the API key is
+  never sent in clear text to a remote host. The Gemini client applies the same rules when
+  constructed directly. Config/client tests cover empty host, remote HTTP, bad scheme and a
+  loopback test server.
+- **Minor — chat deadline ends the SSE stream without an event (`httpapi/chat.go`).** Accepted and
+  fixed: `streamChat` emits an `error` event with `code: coach_timeout` followed by `done` when the
+  request deadline expires, while a client disconnect remains silent. Added a direct stream test.
+- **Minor — invalid chat bodies consume the shared daily budget (`httpapi/chat.go`).** Accepted and
+  fixed: `BuildRequest` now runs before `dailyCap.Allow`, so only requests that can reach the
+  provider reserve budget. Added a test asserting an invalid role does not call the cap.
+- **Minor — trailing JSON not detected (`httpapi/chat.go`).** Accepted and fixed: a second decode
+  must return `io.EOF`; extra objects, stray braces/brackets and `MaxBytesError` are rejected.
+  Table tests cover trailing `}` and `]`.
+- **Minor — provider streams cut by timeout/network look complete (`llm/gemini.go`).** Accepted and
+  fixed: caller cancellation stays silent, but a timeout or read failure now delivers a terminal
+  `ErrTruncated`/read error with a bounded send that does not depend on the expired context. A
+  clean EOF without a terminal `finishReason` is also an error (`ErrTruncated`, or `ErrEmpty` when
+  no text arrived). Added timeout and missing-finish-reason tests.
+- **Minor — generated text could state numbers absent from the analysis (`coach/insights.go`).**
+  Accepted and fixed: every numeric token in summary, playstyle and list items must match a number
+  in the analysis (exact, rounded or truncated representation); small integers remain allowed as
+  list markers. Tests reject an invented rating, an invented decimal and a derived percentage, and
+  accept real values such as `0.72` and `200`. A live `gemini-3.5-flash-lite` generation still
+  passed with its supplied `99`, `1497` and `2.565657` values.
+- **Trivial — define `Client` in the consuming package (`llm/llm.go`).** Deferred: `llm.Client`
+  is a two-method provider-facing contract already accepted by both consumers, and `llm.Fake` is
+  intentionally shared across packages. Splitting it into `coach.Completer`/`httpapi.Streamer`
+  would add indirection without changing behaviour; revisit only if another provider appears.
+
+Verification after fixes: `make test`, `make lint`, `make vet`, `make sqlc-check` and
+`make test-integration` are clean.
+
+### 2026-12-08 — Phase 5 CodeRabbit round 2 (base `phase-4-complete`, 3 findings)
+
+- **Minor — homepage heuristic disclaimer.** Deferred to Phase 7, where the shared footer is
+  built; adding a one-off line now would be replaced immediately.
+- **Minor — fixed sleep in the singleflight test.** Skipped with rationale: the wait only gives
+  the concurrent requests an opportunity to join the shared load, and the assertion is on the
+  store load count rather than elapsed time. A fully deterministic barrier would require a test
+  hook inside the singleflight implementation; the comment now states the trade-off honestly.
+- **Major — reanalyze omitted `window.From`.** Not valid: the scorer's `buildWindow` writes both
+  `From` and `To`, and the stored `window_info` for `erik` contains `from`/`to`; reanalyze uses
+  the same scorer path.
+
 ### 2026-12-08 — Phase 5 CodeRabbit round (base `phase-4-complete`, 15 findings)
 
 The first pass found 15 issues. Fixed: strict routes now fail closed when the limiter is missing
@@ -471,7 +525,9 @@ These are environment/config details, not product changes.
 | `CHESSCOM_USER_AGENT` | Required contact UA | `chesstalk/0.1 (contact: you@example.com)` |
 | `GEMINI_API_KEY` | Optional LLM key | *(secret)* |
 | `LLM_MODEL` | Gemini model | `gemini-3.5-flash-lite` |
-| `LLM_DAILY_CAP` | Daily LLM request cap | `100` |
+| `LLM_BASE_URL` | Gemini REST root; HTTP is loopback-only | `https://generativelanguage.googleapis.com` |
+| `LLM_DAILY_CAP` | Daily LLM request cap (`0` = unlimited) | `100` |
+| `LLM_TIMEOUT` | Per-call LLM timeout | `60s` |
 | `CORS_ORIGINS` | Allowed web origins | `http://localhost:3080` |
 | `ANALYSIS_WINDOW_MONTHS` | Months considered | `12` |
 | `ANALYSIS_MAX_GAMES` | Game cap | `3000` |
@@ -485,13 +541,14 @@ Never put real secrets in this file.
 
 ## BLOCKED: needs human
 
-- None yet. Network access to Chess.com and the Gemini API works from this machine. A real
-  `GEMINI_API_KEY` is not available; AI runs against the fake/fallback in tests and degrades
-  gracefully locally.
+- None. Network access to Chess.com and the Gemini API works from this machine. A local
+  `GEMINI_API_KEY` was used to verify `gemini-3.5-flash-lite` live (completion and streaming);
+  without a key the product still serves template insights and disables chat with a friendly
+  `503`.
 
 ## Known Issues / Tech Debt
 
-- Phase 6 (AI), Phase 7 (frontend) and Phase 8 (hardening/demo) remain. The per-IP limiter keys
+- Phases 7 (frontend) and 8 (hardening/demo) remain. The per-IP limiter keys
   on `RemoteAddr`; if a reverse proxy is added in front of the API, configure it to preserve
   client addresses or extend `clientIP` to trust a configured proxy header.
 - `web/tsconfig.tsbuildinfo` was generated during early builds and is currently tracked; remove
@@ -509,6 +566,13 @@ Never put real secrets in this file.
 
 ## Changelog
 
+- **2026-12-09 — Phase 6 AI.** Added the Gemini REST client behind `llm.Client` (header auth,
+  retries, SSE, blocked/empty/truncated errors), validated structured insights with deterministic
+  template fallback and material-change reuse, a shared Redis daily cap, and SSE coach chat with
+  scoped untrusted player context, per-IP/per-player limits, heartbeats, deadline reporting and
+  graceful no-key behaviour. Numeric claims in generated prose are checked against the analysis.
+  Verified live with `gemini-3.5-flash-lite`; review fixes applied. Why: the card's prose and chat
+  must describe the deterministic numbers without inventing or leaking instructions.
 - **2026-12-05 — Phase 0 foundations.** Go module, validated env config, slog, stdlib router with
   request ID/recovery/access log/CORS/security headers, health and readiness, embedded goose
   migration, SQLC schema/queries/store, Compose (postgres, redis, api, worker, web), multi-stage

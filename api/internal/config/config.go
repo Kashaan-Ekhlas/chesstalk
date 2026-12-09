@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -132,8 +133,17 @@ func (c Config) Validate() error {
 	}
 	if parsed, err := url.Parse(c.LLMBaseURL); err != nil {
 		problems = append(problems, fmt.Errorf("LLM_BASE_URL: %w", err))
-	} else if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		problems = append(problems, errors.New("LLM_BASE_URL must be an http or https URL"))
+	} else {
+		switch {
+		case parsed.Scheme != "http" && parsed.Scheme != "https":
+			problems = append(problems, errors.New("LLM_BASE_URL must be an http or https URL"))
+		case parsed.Host == "":
+			problems = append(problems, errors.New("LLM_BASE_URL must include a host"))
+		case parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()):
+			// The API key travels in this request; plain HTTP to a remote host
+			// would expose it. Loopback is allowed for local fakes and tests.
+			problems = append(problems, errors.New("LLM_BASE_URL must use https unless the host is loopback"))
+		}
 	}
 	if c.LLMDailyCap < 0 {
 		problems = append(problems, errors.New("LLM_DAILY_CAP must be >= 0"))
@@ -250,6 +260,14 @@ func splitCSV(v string) []string {
 		}
 	}
 	return out
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func parseLevel(s string) slog.Level {

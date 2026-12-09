@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -72,6 +73,12 @@ func NewGemini(cfg GeminiConfig) (*Gemini, error) {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, fmt.Errorf("gemini base url must be http or https")
 	}
+	if parsed.Host == "" {
+		return nil, errors.New("gemini base url must include a host")
+	}
+	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+		return nil, errors.New("gemini base url must use https unless the host is loopback")
+	}
 	if cfg.MaxRetries < 0 {
 		return nil, errors.New("gemini max retries must not be negative")
 	}
@@ -129,7 +136,8 @@ func (g *Gemini) Complete(ctx context.Context, req Request) (Response, error) {
 // started synchronously so status errors are returned as normal errors; the
 // channel is closed after a final error (if any).
 func (g *Gemini) Stream(ctx context.Context, req Request) (<-chan Chunk, error) {
-	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	parentCtx := ctx
+	streamCtx, cancel := context.WithTimeout(ctx, g.timeout)
 
 	body, err := g.requestBody(req)
 	if err != nil {
@@ -137,7 +145,7 @@ func (g *Gemini) Stream(ctx context.Context, req Request) (<-chan Chunk, error) 
 		return nil, err
 	}
 	//nolint:bodyclose // ownership passes to the stream goroutine below
-	resp, err := g.post(ctx, g.methodURL("streamGenerateContent", "alt=sse"), body)
+	resp, err := g.post(streamCtx, g.methodURL("streamGenerateContent", "alt=sse"), body)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -148,21 +156,23 @@ func (g *Gemini) Stream(ctx context.Context, req Request) (<-chan Chunk, error) 
 		defer close(out)
 		defer func() { _ = resp.Body.Close() }()
 		defer cancel()
-		g.readStream(ctx, resp.Body, out)
+		g.readStream(parentCtx, streamCtx, resp.Body, out)
 	}()
 	return out, nil
 }
 
-func (g *Gemini) readStream(ctx context.Context, body io.Reader, out chan<- Chunk) {
+func (g *Gemini) readStream(parentCtx, streamCtx context.Context, body io.Reader, out chan<- Chunk) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), maxResponseBytes)
 
 	var (
 		emitted  bool
+		terminal bool
 		lastMeta geminiResponse
 	)
 	for scanner.Scan() {
-		if ctx.Err() != nil {
+		if streamCtx.Err() != nil {
+			g.finishInterrupted(parentCtx, streamCtx, out, streamCtx.Err())
 			return
 		}
 		line := strings.TrimSpace(scanner.Text())
@@ -170,45 +180,80 @@ func (g *Gemini) readStream(ctx context.Context, body io.Reader, out chan<- Chun
 			continue
 		}
 		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if payload == "" || payload == "[DONE]" {
+		if payload == "" {
+			continue
+		}
+		if payload == "[DONE]" {
+			terminal = true
 			continue
 		}
 		parsed, err := decodeGemini([]byte(payload))
 		if err != nil {
-			sendChunk(ctx, out, Chunk{Err: err})
+			sendFinalChunk(out, Chunk{Err: err})
 			return
 		}
 		lastMeta = parsed
 		if reason := blockedReason(parsed); reason != "" {
-			sendChunk(ctx, out, Chunk{Err: fmt.Errorf("%w: %s", ErrBlocked, reason)})
+			sendFinalChunk(out, Chunk{Err: fmt.Errorf("%w: %s", ErrBlocked, reason)})
 			return
 		}
 		for _, candidate := range parsed.Candidates {
+			if candidate.FinishReason != "" {
+				terminal = true
+			}
 			for _, part := range candidate.Content.Parts {
 				if part.Text == "" {
 					continue
 				}
 				emitted = true
-				if !sendChunk(ctx, out, Chunk{Text: part.Text}) {
+				if !sendChunk(streamCtx, out, Chunk{Text: part.Text}) {
+					g.finishInterrupted(parentCtx, streamCtx, out, streamCtx.Err())
 					return
 				}
 			}
 			if candidate.FinishReason == "MAX_TOKENS" {
-				sendChunk(ctx, out, Chunk{Err: ErrTruncated})
+				sendFinalChunk(out, Chunk{Err: ErrTruncated})
 				return
 			}
 		}
 	}
+	if parentCtx.Err() != nil {
+		return
+	}
 	if err := scanner.Err(); err != nil {
-		if ctx.Err() == nil {
-			sendChunk(ctx, out, Chunk{Err: fmt.Errorf("read gemini stream: %w", err)})
+		g.finishInterrupted(parentCtx, streamCtx, out, err)
+		return
+	}
+	if !terminal {
+		if !emitted {
+			sendFinalChunk(out, Chunk{Err: ErrEmpty})
+		} else {
+			sendFinalChunk(out, Chunk{Err: fmt.Errorf("%w: stream ended before a finish reason", ErrTruncated)})
 		}
 		return
 	}
 	if !emitted {
-		sendChunk(ctx, out, Chunk{Err: ErrEmpty})
+		sendFinalChunk(out, Chunk{Err: ErrEmpty})
+		return
 	}
-	g.logUsage(ctx, lastMeta, "stream")
+	g.logUsage(streamCtx, lastMeta, "stream")
+}
+
+// finishInterrupted reports a timeout or read failure as a terminal error.
+// Caller cancellation stays silent, and the final send is bounded so a
+// consumer that stopped reading cannot leak the goroutine.
+func (g *Gemini) finishInterrupted(parentCtx, streamCtx context.Context, out chan<- Chunk, readErr error) {
+	if parentCtx.Err() != nil {
+		return
+	}
+	if errors.Is(streamCtx.Err(), context.DeadlineExceeded) {
+		sendFinalChunk(out, Chunk{Err: fmt.Errorf("%w: stream deadline exceeded", ErrTruncated)})
+		return
+	}
+	if readErr == nil {
+		readErr = errors.New("stream interrupted")
+	}
+	sendFinalChunk(out, Chunk{Err: fmt.Errorf("read gemini stream: %w", readErr)})
 }
 
 func (g *Gemini) requestBody(req Request) ([]byte, error) {
@@ -452,11 +497,31 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 	}
 }
 
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func sendChunk(ctx context.Context, out chan<- Chunk, chunk Chunk) bool {
 	select {
 	case <-ctx.Done():
 		return false
 	case out <- chunk:
 		return true
+	}
+}
+
+// sendFinalChunk delivers a terminal error even after the request context has
+// expired, but gives up after a short wait so the goroutine cannot leak when
+// nobody is reading.
+func sendFinalChunk(out chan<- Chunk, chunk Chunk) {
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case out <- chunk:
+	case <-timer.C:
 	}
 }

@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,19 +93,6 @@ func (s *Service) Generate(ctx context.Context, current analysis.PlayerAnalysis)
 	if s.client == nil {
 		return fallback
 	}
-	if s.cap != nil {
-		allowed, err := s.cap.Allow(ctx)
-		if err != nil {
-			// Insight generation is best-effort during an analysis job, so a
-			// Redis outage degrades to template text instead of failing the job.
-			s.log.WarnContext(ctx, "llm daily cap unavailable; using template insights", slog.Any("error", err))
-			return fallback
-		}
-		if !allowed {
-			s.log.InfoContext(ctx, "llm daily cap reached; using template insights")
-			return fallback
-		}
-	}
 
 	req, err := insightRequest(current)
 	if err != nil {
@@ -111,6 +100,21 @@ func (s *Service) Generate(ctx context.Context, current analysis.PlayerAnalysis)
 		return fallback
 	}
 	for attempt := range 2 {
+		// Every provider attempt costs money, including the retry after an
+		// invalid response, so reserve one unit immediately before each call.
+		if s.cap != nil {
+			allowed, err := s.cap.Allow(ctx)
+			if err != nil {
+				// Insight generation is best-effort during an analysis job, so a
+				// Redis outage degrades to template text instead of failing the job.
+				s.log.WarnContext(ctx, "llm daily cap unavailable; using template insights", slog.Any("error", err))
+				return fallback
+			}
+			if !allowed {
+				s.log.InfoContext(ctx, "llm daily cap reached; using template insights")
+				return fallback
+			}
+		}
 		resp, err := s.client.Complete(ctx, req)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -232,24 +236,25 @@ func parseInsights(raw string, current analysis.PlayerAnalysis) (analysis.Insigh
 		return analysis.Insights{}, errors.New("trailing JSON after insights")
 	}
 
-	summary, err := cleanText("summary", wire.Summary, maxSummaryChars)
+	numbers := allowedNumberStrings(current)
+	summary, err := cleanText("summary", wire.Summary, maxSummaryChars, numbers)
 	if err != nil {
 		return analysis.Insights{}, err
 	}
-	playstyle, err := cleanText("playstyle", wire.Playstyle, maxPlaystyleChars)
+	playstyle, err := cleanText("playstyle", wire.Playstyle, maxPlaystyleChars, numbers)
 	if err != nil {
 		return analysis.Insights{}, err
 	}
 	allowed := allowedMetricKeys(current)
-	strengths, err := cleanItems("strengths", wire.Strengths, allowed)
+	strengths, err := cleanItems("strengths", wire.Strengths, allowed, numbers)
 	if err != nil {
 		return analysis.Insights{}, err
 	}
-	weaknesses, err := cleanItems("weaknesses", wire.Weaknesses, allowed)
+	weaknesses, err := cleanItems("weaknesses", wire.Weaknesses, allowed, numbers)
 	if err != nil {
 		return analysis.Insights{}, err
 	}
-	tips, err := cleanItems("training_tips", wire.TrainingTips, allowed)
+	tips, err := cleanItems("training_tips", wire.TrainingTips, allowed, numbers)
 	if err != nil {
 		return analysis.Insights{}, err
 	}
@@ -262,7 +267,7 @@ func parseInsights(raw string, current analysis.PlayerAnalysis) (analysis.Insigh
 	}, nil
 }
 
-func cleanText(field, value string, limit int) (string, error) {
+func cleanText(field, value string, limit int, numbers map[string]struct{}) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", fmt.Errorf("%s is empty", field)
@@ -273,16 +278,19 @@ func cleanText(field, value string, limit int) (string, error) {
 	if ContainsFairPlaySpeculation(value) {
 		return "", fmt.Errorf("%s speculates about fair play", field)
 	}
+	if err := validateNumberClaims(field, value, numbers); err != nil {
+		return "", err
+	}
 	return value, nil
 }
 
-func cleanItems(field string, items []wireItem, allowed map[string]struct{}) ([]analysis.InsightItem, error) {
+func cleanItems(field string, items []wireItem, allowed, numbers map[string]struct{}) ([]analysis.InsightItem, error) {
 	if len(items) == 0 || len(items) > maxItems {
 		return nil, fmt.Errorf("%s must contain 1 to %d items", field, maxItems)
 	}
 	out := make([]analysis.InsightItem, 0, len(items))
 	for i := range items {
-		text, err := cleanText(field+" item", items[i].Text, maxItemChars)
+		text, err := cleanText(field+" item", items[i].Text, maxItemChars, numbers)
 		if err != nil {
 			return nil, err
 		}
@@ -321,6 +329,67 @@ func allowedMetricKeys(current analysis.PlayerAnalysis) map[string]struct{} {
 		allowed[key] = struct{}{}
 	}
 	return allowed
+}
+
+var numberClaimPattern = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
+
+// allowedNumberStrings collects every number the model is permitted to repeat.
+// The LLM may describe the data but must not invent a rating, count or date.
+// Rounded and truncated variants of real values are accepted so "2.565657"
+// and "2.56" both pass, while an unlisted "2200" does not.
+func allowedNumberStrings(current analysis.PlayerAnalysis) map[string]struct{} {
+	allowed := make(map[string]struct{}, 128)
+	for i := range 10 {
+		// Small integers are list markers and ordinal words such as "1." or
+		// "two training actions"; they carry no statistical claim.
+		allowed[strconv.Itoa(i)] = struct{}{}
+	}
+	data, err := json.Marshal(struct {
+		Player      analysis.Player            `json:"player"`
+		Window      analysis.Window            `json:"window"`
+		Confidence  analysis.Confidence        `json:"confidence"`
+		Card        analysis.Card              `json:"card"`
+		Radar       []analysis.RadarAxis       `json:"radar"`
+		Metrics     map[string]analysis.Metric `json:"metrics"`
+		Ratings     analysis.Ratings           `json:"ratings"`
+		AsOf        string                     `json:"as_of"`
+		DataThrough string                     `json:"data_through"`
+	}{
+		Player: current.Player, Window: current.Window, Confidence: current.Confidence,
+		Card: current.Card, Radar: current.Radar, Metrics: current.Metrics,
+		Ratings: current.Ratings, AsOf: current.AsOf, DataThrough: current.DataThrough,
+	})
+	if err != nil {
+		return allowed
+	}
+	for _, token := range numberClaimPattern.FindAllString(string(data), -1) {
+		allowed[token] = struct{}{}
+		value, err := strconv.ParseFloat(token, 64)
+		if err != nil {
+			continue
+		}
+		addNumberVariants(allowed, value)
+	}
+	return allowed
+}
+
+func addNumberVariants(allowed map[string]struct{}, value float64) {
+	for decimals := range 7 {
+		allowed[strconv.FormatFloat(value, 'f', decimals, 64)] = struct{}{}
+		scale := math.Pow10(decimals)
+		truncated := math.Trunc(value*scale) / scale
+		allowed[strconv.FormatFloat(truncated, 'f', decimals, 64)] = struct{}{}
+	}
+}
+
+func validateNumberClaims(field, text string, allowed map[string]struct{}) error {
+	for _, token := range numberClaimPattern.FindAllString(text, -1) {
+		if _, ok := allowed[token]; ok {
+			continue
+		}
+		return fmt.Errorf("%s states unsupported number %q", field, token)
+	}
+	return nil
 }
 
 func extractJSONObject(raw string) string {

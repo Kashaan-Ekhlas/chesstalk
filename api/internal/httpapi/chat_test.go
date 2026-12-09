@@ -143,6 +143,8 @@ func TestChatValidatesBody(t *testing.T) {
 		{"no user message", `{"messages":[]}`, "invalid_chat"},
 		{"bad role", `{"messages":[{"role":"system","content":"hi"}]}`, "invalid_role"},
 		{"short field", `{"messages":[{"role":"user","content":"hi"}],"extra":1}`, "invalid_json"},
+		{"trailing brace", `{"messages":[{"role":"user","content":"hi"}]}}`, "invalid_json"},
+		{"trailing bracket", `{"messages":[{"role":"user","content":"hi"}]}]`, "invalid_json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -151,6 +153,37 @@ func TestChatValidatesBody(t *testing.T) {
 				t.Fatalf("response = %d %s", rec.Code, rec.Body)
 			}
 		})
+	}
+}
+
+func TestChatInvalidRequestDoesNotConsumeDailyCap(t *testing.T) {
+	budget := &fakeDailyCap{allowed: true}
+	s := phase5Server(chatStore(), WithLLM(&llm.Fake{StreamFn: llm.StaticChunks("hi")}), WithDailyCap(budget))
+	rec := doChat(t, s, `{"messages":[{"role":"system","content":"hi"}]}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if budget.calls != 0 {
+		t.Errorf("daily cap calls = %d, want 0", budget.calls)
+	}
+}
+
+func TestStreamChatReportsDeadline(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/players/erik/chat", nil)
+	rec := httptest.NewRecorder()
+	stream := make(chan llm.Chunk)
+
+	var s Server
+	s.streamChat(rec, req, stream)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "event: error") || !strings.Contains(body, "coach_timeout") {
+		t.Errorf("body = %s", body)
+	}
+	if !strings.Contains(body, "event: done") {
+		t.Errorf("missing done event: %s", body)
 	}
 }
 

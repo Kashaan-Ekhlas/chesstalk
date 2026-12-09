@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,24 +83,6 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.dailyCap != nil {
-		allowed, err := s.dailyCap.Allow(r.Context())
-		if err != nil {
-			s.log.WarnContext(r.Context(), "llm daily cap check", slog.Any("error", err))
-			writeError(w, http.StatusServiceUnavailable, "coach_unavailable",
-				"The coach is taking a break. Try again later.", nil)
-			return
-		}
-		if !allowed {
-			until := nextUTCMidnight(s.clock())
-			w.Header().Set("Retry-After", strconv.Itoa(int(until.Sub(s.clock()).Seconds())+1))
-			writeError(w, http.StatusTooManyRequests, "daily_cap_reached",
-				"The coach has reached today's request limit. Try again tomorrow.",
-				map[string]any{"resets_at": until.Format(time.RFC3339)})
-			return
-		}
-	}
-
 	request, err := coach.NewChat().BuildRequest(current, body.Messages)
 	if err != nil {
 		switch {
@@ -114,6 +97,27 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 				"Send at least one user message.", nil)
 		}
 		return
+	}
+
+	// Reserve budget only for a request that can actually reach the provider.
+	// Invalid bodies must not consume the shared daily cap.
+	if s.dailyCap != nil {
+		allowed, err := s.dailyCap.Allow(r.Context())
+		if err != nil {
+			s.log.WarnContext(r.Context(), "llm daily cap check", slog.Any("error", err))
+			writeError(w, http.StatusServiceUnavailable, "coach_unavailable",
+				"The coach is taking a break. Try again later.", nil)
+			return
+		}
+		if !allowed {
+			now := s.clock()
+			until := nextUTCMidnight(now)
+			w.Header().Set("Retry-After", strconv.Itoa(int(until.Sub(now).Seconds())+1))
+			writeError(w, http.StatusTooManyRequests, "daily_cap_reached",
+				"The coach has reached today's request limit. Try again tomorrow.",
+				map[string]any{"resets_at": until.Format(time.RFC3339)})
+			return
+		}
 	}
 
 	stream, err := s.llm.Stream(r.Context(), request)
@@ -140,7 +144,14 @@ func decodeChatRequest(w http.ResponseWriter, r *http.Request) (coach.ChatReques
 			"Send a JSON body with a messages array.", nil)
 		return coach.ChatRequest{}, false
 	}
-	if decoder.More() {
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "chat_input_too_large",
+				"Shorten the conversation and try again.", nil)
+			return coach.ChatRequest{}, false
+		}
 		writeError(w, http.StatusBadRequest, "invalid_json",
 			"Send exactly one JSON object.", nil)
 		return coach.ChatRequest{}, false
@@ -191,6 +202,14 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, stream <-cha
 	for {
 		select {
 		case <-r.Context().Done():
+			if errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+				_ = writeSSE(w, "error", map[string]string{
+					"code":    "coach_timeout",
+					"message": "The coach took too long. Try a shorter question.",
+				})
+				_ = writeSSE(w, "done", map[string]bool{"done": true})
+				_ = controller.Flush()
+			}
 			return
 		case <-ticker.C:
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {

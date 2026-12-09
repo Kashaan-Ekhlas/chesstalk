@@ -416,8 +416,9 @@ func TestAnalysisConcurrentMissesShareOneLoad(t *testing.T) {
 	}
 	close(start)
 
-	// Hold the first store read open until every request has had time to join
-	// the shared load, then release it. No fixed sleep decides the assertion.
+	// Hold the first store read open briefly so the other goroutines can join
+	// the shared load, then release it. The fixed wait only creates the
+	// opportunity to coalesce; the assertion is on the store load count.
 	<-st.playerStarted
 	time.Sleep(100 * time.Millisecond)
 	close(st.playerRelease)

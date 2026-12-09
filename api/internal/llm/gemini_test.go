@@ -249,6 +249,53 @@ func TestGeminiStream(t *testing.T) {
 	}
 }
 
+func TestGeminiStreamRequiresFinishReason(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `data: {"candidates":[{"content":{"parts":[{"text":"cut"}]}}]}`+"\n\n")
+	}))
+	defer server.Close()
+
+	client := testClient(t, server, nil)
+	stream, err := client.Stream(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}})
+	if err != nil {
+		t.Fatalf("Stream() error = %v", err)
+	}
+	var got error
+	for chunk := range stream {
+		if chunk.Err != nil {
+			got = chunk.Err
+		}
+	}
+	if !errors.Is(got, ErrTruncated) {
+		t.Fatalf("error = %v, want ErrTruncated", got)
+	}
+}
+
+func TestGeminiStreamTimeoutIsTerminalError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"candidates":[{"content":{"parts":[{"text":"one"}]}}]}`+"\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	client := testClient(t, server, func(cfg *GeminiConfig) { cfg.Timeout = 100 * time.Millisecond })
+	stream, err := client.Stream(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}})
+	if err != nil {
+		t.Fatalf("Stream() error = %v", err)
+	}
+	var got error
+	for chunk := range stream {
+		if chunk.Err != nil {
+			got = chunk.Err
+		}
+	}
+	if !errors.Is(got, ErrTruncated) {
+		t.Fatalf("error = %v, want ErrTruncated", got)
+	}
+}
+
 func TestGeminiStreamBlocked(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `data: {"promptFeedback":{"blockReason":"SAFETY"}}`+"\n\n")
@@ -301,5 +348,11 @@ func TestGeminiValidation(t *testing.T) {
 	}
 	if _, err := NewGemini(GeminiConfig{APIKey: "k", Model: "m", BaseURL: "ftp://example.com"}); err == nil {
 		t.Error("ftp base accepted")
+	}
+	if _, err := NewGemini(GeminiConfig{APIKey: "k", Model: "m", BaseURL: "https:///v1"}); err == nil {
+		t.Error("base without host accepted")
+	}
+	if _, err := NewGemini(GeminiConfig{APIKey: "k", Model: "m", BaseURL: "http://example.com"}); err == nil {
+		t.Error("remote plain-http base accepted")
 	}
 }

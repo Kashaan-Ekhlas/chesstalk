@@ -168,6 +168,79 @@ func TestGenerateRejectsExtraFieldsAndFairPlay(t *testing.T) {
 	}
 }
 
+func TestGenerateRejectsInventedNumbers(t *testing.T) {
+	cases := map[string]string{
+		"invented rating":  "Your rating is 2200 and your endgame conversion is 0.72.",
+		"invented decimal": "Your endgame conversion is 0.91.",
+		"derived percent":  "You convert 72% of your endgames.",
+	}
+	for name, summary := range cases {
+		t.Run(name, func(t *testing.T) {
+			payload := strings.Replace(validInsightJSON(),
+				"A solid blitz profile built on endgame technique.", summary, 1)
+			fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
+				return llm.Response{Text: payload, Model: "m"}, nil
+			}}
+			service := NewService(fake, "m", nil, nil, nil)
+			insights := service.Generate(context.Background(), testAnalysis())
+			if insights.AIGenerated {
+				t.Errorf("invented number was accepted: %q", summary)
+			}
+		})
+	}
+}
+
+func TestGenerateAcceptsRoundedRealNumbers(t *testing.T) {
+	payload := strings.Replace(validInsightJSON(),
+		"A solid blitz profile built on endgame technique.",
+		"Over 200 blitz games your endgame conversion is 0.72.", 1)
+	fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
+		return llm.Response{Text: payload, Model: "m"}, nil
+	}}
+	service := NewService(fake, "m", nil, nil, nil)
+	insights := service.Generate(context.Background(), testAnalysis())
+	if !insights.AIGenerated {
+		t.Fatalf("supported numbers were rejected: %+v", insights)
+	}
+}
+
+type sequenceCap struct {
+	remaining int
+	calls     int
+}
+
+func (s *sequenceCap) Allow(context.Context) (bool, error) {
+	s.calls++
+	if s.remaining <= 0 {
+		return false, nil
+	}
+	s.remaining--
+	return true, nil
+}
+
+func TestGenerateReservesBudgetForEachAttempt(t *testing.T) {
+	calls := 0
+	fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
+		calls++
+		if calls == 1 {
+			return llm.Response{Text: "not json"}, nil
+		}
+		return llm.Response{Text: validInsightJSON(), Model: "m"}, nil
+	}}
+	budget := &sequenceCap{remaining: 1}
+	service := NewService(fake, "m", budget, nil, nil)
+	insights := service.Generate(context.Background(), testAnalysis())
+	if insights.AIGenerated {
+		t.Error("second attempt ran without budget")
+	}
+	if calls != 1 {
+		t.Errorf("complete calls = %d, want 1", calls)
+	}
+	if budget.calls != 2 {
+		t.Errorf("cap calls = %d, want 2", budget.calls)
+	}
+}
+
 func TestGenerateFallsBackOnBlockedOrEmpty(t *testing.T) {
 	fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
 		return llm.Response{}, llm.ErrBlocked
