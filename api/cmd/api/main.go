@@ -73,7 +73,9 @@ func run() error {
 		httpapi.WithCooldowns(cache.NewCooldowns(redis)),
 		httpapi.WithDailyCap(cache.NewDailyCap(redis, cfg.LLMDailyCap)),
 	)
-	if llmClient := newLLMClient(cfg, log); llmClient != nil {
+	if cfg.GeminiAPIKey != "" && !cfg.LLMReady(redis != nil) {
+		log.Warn("llm disabled: a positive LLM_DAILY_CAP requires Redis")
+	} else if llmClient := newLLMClient(cfg, log); llmClient != nil {
 		opts = append(opts, httpapi.WithLLM(llmClient))
 	}
 
@@ -124,17 +126,18 @@ func run() error {
 
 // newLLMClient returns nil when no key is configured. Coach chat is then
 // disabled with a friendly 503, while analysis keeps deterministic insights.
-func newLLMClient(cfg config.Config, log *slog.Logger) llm.Client {
+func newLLMClient(cfg config.Config, log *slog.Logger) httpapi.Streamer {
 	if cfg.GeminiAPIKey == "" {
 		log.Info("GEMINI_API_KEY not set; coach chat disabled and insights use templates")
 		return nil
 	}
 	client, err := llm.NewGemini(llm.GeminiConfig{
-		APIKey:  cfg.GeminiAPIKey,
-		Model:   cfg.LLMModel,
-		BaseURL: cfg.LLMBaseURL,
-		Timeout: cfg.LLMTimeout,
-		Log:     log,
+		APIKey:    cfg.GeminiAPIKey,
+		Model:     cfg.LLMModel,
+		BaseURL:   cfg.LLMBaseURL,
+		UserAgent: cfg.ChesscomUserAgent,
+		Timeout:   cfg.LLMTimeout,
+		Log:       log,
 	})
 	if err != nil {
 		log.Warn("gemini client disabled", slog.Any("error", err))

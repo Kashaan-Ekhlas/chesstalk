@@ -19,6 +19,7 @@ func testClient(t *testing.T, server *httptest.Server, mutate func(*GeminiConfig
 		APIKey:     "test-key",
 		Model:      "test-model",
 		BaseURL:    server.URL,
+		UserAgent:  "chesstalk/0.1 (contact: test@example.com)",
 		HTTPClient: server.Client(),
 		Timeout:    5 * time.Second,
 		MaxRetries: 2,
@@ -52,11 +53,13 @@ func TestGeminiCompleteSendsScopedRequest(t *testing.T) {
 	var (
 		gotPath   string
 		gotHeader string
+		gotAgent  string
 		gotBody   map[string]any
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotHeader = r.Header.Get("x-goog-api-key")
+		gotAgent = r.Header.Get("User-Agent")
 		if strings.Contains(r.URL.RawQuery, "key") {
 			t.Errorf("api key leaked into query: %s", r.URL.RawQuery)
 		}
@@ -83,6 +86,9 @@ func TestGeminiCompleteSendsScopedRequest(t *testing.T) {
 	}
 	if gotHeader != "test-key" {
 		t.Errorf("api key header = %q", gotHeader)
+	}
+	if gotAgent != "chesstalk/0.1 (contact: test@example.com)" {
+		t.Errorf("user agent = %q", gotAgent)
 	}
 	if gotPath != "/v1beta/models/test-model:generateContent" {
 		t.Errorf("path = %q", gotPath)
@@ -153,6 +159,59 @@ func TestGeminiHonoursRetryAfter(t *testing.T) {
 	}
 	if waited != 3*time.Second {
 		t.Errorf("waited = %s, want 3s", waited)
+	}
+}
+
+func TestGeminiDoesNotShortenRetryAfter(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = io.WriteString(w, completeBody("ok"))
+	}))
+	defer server.Close()
+
+	var waited time.Duration
+	client := testClient(t, server, func(cfg *GeminiConfig) {
+		cfg.Sleep = func(_ context.Context, delay time.Duration) error {
+			waited = delay
+			return nil
+		}
+	})
+	if _, err := client.Complete(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}); err != nil {
+		t.Fatalf("Complete() error = %v", err)
+	}
+	if waited != 30*time.Second {
+		t.Errorf("waited = %s, want 30s", waited)
+	}
+}
+
+func TestGeminiDoesNotForwardAPIKeyOnRedirect(t *testing.T) {
+	var targetHit atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHit.Store(true)
+		if r.Header.Get("x-goog-api-key") != "" {
+			t.Error("api key forwarded to redirect target")
+		}
+	}))
+	defer target.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+
+	client := testClient(t, origin, nil)
+	_, err := client.Complete(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}})
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("error = %v, want redirect status", err)
+	}
+	if targetHit.Load() {
+		t.Error("redirect target was contacted")
 	}
 }
 
@@ -246,6 +305,32 @@ func TestGeminiStream(t *testing.T) {
 	}
 	if text.String() != "Hello" {
 		t.Errorf("text = %q, want Hello", text.String())
+	}
+}
+
+func TestGeminiStreamKeepsTerminalErrorWhenConsumerPauses(t *testing.T) {
+	delta := `data: {"candidates":[{"content":{"parts":[{"text":"x"}]}}]}` + "\n\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat(delta, 16))
+		_, _ = io.WriteString(w, `data: {"candidates":[{"content":{"parts":[]},"finishReason":"MAX_TOKENS"}]}`+"\n\n")
+	}))
+	defer server.Close()
+
+	client := testClient(t, server, nil)
+	stream, err := client.Stream(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}})
+	if err != nil {
+		t.Fatalf("Stream() error = %v", err)
+	}
+	// Pause longer than the old terminal-send timeout with the delta buffer full.
+	time.Sleep(1100 * time.Millisecond)
+	var got error
+	for chunk := range stream {
+		if chunk.Err != nil {
+			got = chunk.Err
+		}
+	}
+	if !errors.Is(got, ErrTruncated) {
+		t.Fatalf("error = %v, want ErrTruncated", got)
 	}
 }
 

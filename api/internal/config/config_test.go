@@ -84,6 +84,7 @@ func TestLoadValidatesLLMBaseURL(t *testing.T) {
 		want string
 	}{
 		{"empty host", "https:///v1", "host"},
+		{"empty hostname", "https://:443", "host"},
 		{"remote http", "http://example.com", "https"},
 		{"bad scheme", "ftp://example.com", "http or https"},
 	}
@@ -102,6 +103,24 @@ func TestLoadValidatesLLMBaseURL(t *testing.T) {
 	t.Setenv("LLM_BASE_URL", "http://127.0.0.1:9999")
 	if _, err := Load(); err != nil {
 		t.Fatalf("loopback base URL rejected: %v", err)
+	}
+}
+
+func TestLLMReadyRequiresBudgetStorageWhenCapped(t *testing.T) {
+	cfg := Config{GeminiAPIKey: "key"}
+	if !cfg.LLMReady(false) {
+		t.Error("unlimited key was disabled without budget storage")
+	}
+	cfg.LLMDailyCap = 100
+	if cfg.LLMReady(false) {
+		t.Error("capped key was enabled without budget storage")
+	}
+	if !cfg.LLMReady(true) {
+		t.Error("capped key was disabled with budget storage")
+	}
+	cfg.GeminiAPIKey = ""
+	if cfg.LLMReady(true) {
+		t.Error("missing key was enabled")
 	}
 }
 

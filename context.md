@@ -249,13 +249,16 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
   the `x-goog-api-key` header, never the URL. `LLM_BASE_URL` defaults to the public Gemini host
   and can point at a test server.
 - Client behaviour: per-call context timeout (`LLM_TIMEOUT`, default 60s), bounded retries with
-  exponential backoff on 429/5xx, `Retry-After` honoured up to a 5s cap, token usage logged
-  without request content, and `promptFeedback.blockReason` / blocked or truncated finish
-  reasons / empty candidates mapped to `ErrBlocked`, `ErrTruncated` or `ErrEmpty`.
+  exponential backoff on 429/5xx (local backoff capped at 5s; provider `Retry-After` is honoured
+  in full and the request deadline bounds the wait), redirects are not followed so the API-key
+  header cannot cross origins, every request sends the configured contact User-Agent, token usage
+  is logged without request content, and `promptFeedback.blockReason` / blocked or truncated
+  finish reasons / empty candidates map to `ErrBlocked`, `ErrTruncated` or `ErrEmpty`.
 - Insights use Gemini structured output (`responseMimeType=application/json` + schema), then are
   re-validated in Go with `DisallowUnknownFields`: non-empty summary/playstyle, 1–4 items per
-  list, length caps, 1–4 metric keys per item and every key must exist in `metrics`. Fair-play
-  speculation is rejected as a backstop. Failure path: one retry, then deterministic template
+  list, length caps, 1–4 metric keys per item, every key must exist in `metrics`, and every
+  numeric claim must match a supplied value (rounded/truncated forms allowed, list markers
+  stripped). Fair-play speculation is rejected as a backstop. Failure path: one retry, then deterministic template
   insights flagged `ai_generated:false` with prompt version `template-v1`. AI responses record
   `insights-v1`, model and generation time; the row also stores `llm_model`/`prompt_version`.
 - Insights are generated inside the analysis pipeline before persistence, so they are stored in
@@ -353,6 +356,42 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
 Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
+
+### 2026-12-09 — Phase 6 CodeRabbit round 2 (base `phase-5-complete`, 10 findings)
+
+- **Major — a malformed Redis URL could leave a positive LLM cap unmetered.** Accepted and fixed:
+  `Config.LLMReady(capStorage)` requires shared budget storage when `LLM_DAILY_CAP > 0`; the API
+  refuses to wire a client in that case, and the worker builds a template-only insight service.
+  An unlimited cap (`0`) still works without Redis. Config tests cover the combinations.
+- **Minor — small integers were exempt from number validation.** Accepted and fixed: the blanket
+  `0..9` exception is gone; leading list markers such as `1.` are stripped before validation, and
+  every remaining numeric token must match a supplied value. Added an invented-count test.
+- **Minor — `https://:443` passed the base-URL check.** Accepted and fixed: validation now uses
+  `URL.Hostname()` in both config and the Gemini client, with a table case.
+- **Minor — Gemini requests lacked the contact User-Agent.** Accepted and fixed: `GeminiConfig`
+  takes `UserAgent`, both entrypoints pass `CHESSCOM_USER_AGENT`, and the request test asserts it.
+- **Minor — the client shortened provider `Retry-After` to 5s.** Accepted and fixed: only the
+  locally calculated backoff is capped; a provider delay is honoured in full and the request
+  deadline still bounds the wait. Added a 30s `Retry-After` test.
+- **Major — redirects could forward the API key to another origin or downgrade to HTTP.**
+  Accepted and fixed: the client disables redirects (`ErrUseLastResponse`) without mutating the
+  caller's `http.Client`; a 3xx becomes `HTTPError`. A redirect test asserts the second server is
+  never contacted.
+- **Trivial — interfaces defined by the producer.** Accepted and fixed: `coach.Completer` and
+  `httpapi.Streamer` are consumer-owned; the provider package no longer declares `llm.Client`.
+- **Minor — a full output buffer could drop a terminal error.** Accepted and fixed: `chunkEmitter`
+  queues deltas and terminal chunks behind a bounded-by-request-context sender, so a paused
+  consumer still receives `ErrTruncated` after resuming. Added a test that pauses longer than the
+  old one-second terminal timeout with the delta buffer full.
+- **Trivial — exported sentinel error variables were mutable.** Accepted and fixed with constant
+  `llm.Error` values; `errors.Is` still classifies them by value.
+- **Question — does `timeoutMiddlewareFor` break SSE flushing?** Refuted: the middleware only
+  swaps the request context and never wraps the writer; the access-log and routing wrappers
+  implement `Unwrap`, `http.NewResponseController` reaches the real flusher, and a live chat
+  stream delivered deltas before completion. No change.
+
+Verification after round 2: `make test`, `make lint`, `make vet`, `make sqlc-check` and
+`make test-integration` are clean; a live completion and a live SSE chat both succeeded.
 
 ### 2026-12-09 — Phase 6 CodeRabbit round (base `phase-5-complete`, 8 findings)
 

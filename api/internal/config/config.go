@@ -65,6 +65,16 @@ type Config struct {
 	WorkerConcurrency    int
 }
 
+// LLMReady reports whether an LLM client may be constructed. A positive daily
+// cap requires shared budget storage; without it provider calls would be
+// unmetered. A zero cap means unlimited and needs no budget storage.
+func (c Config) LLMReady(capStorage bool) bool {
+	if c.GeminiAPIKey == "" {
+		return false
+	}
+	return c.LLMDailyCap == 0 || capStorage
+}
+
 // Load reads configuration from the environment and validates it.
 func Load() (Config, error) {
 	cfg := Config{
@@ -137,7 +147,7 @@ func (c Config) Validate() error {
 		switch {
 		case parsed.Scheme != "http" && parsed.Scheme != "https":
 			problems = append(problems, errors.New("LLM_BASE_URL must be an http or https URL"))
-		case parsed.Host == "":
+		case parsed.Hostname() == "":
 			problems = append(problems, errors.New("LLM_BASE_URL must include a host"))
 		case parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()):
 			// The API key travels in this request; plain HTTP to a remote host

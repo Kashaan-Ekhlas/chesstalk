@@ -58,6 +58,11 @@ type DailyCap interface {
 	Allow(ctx context.Context) (bool, error)
 }
 
+// Streamer is the streaming provider surface needed by coach chat.
+type Streamer interface {
+	Stream(ctx context.Context, req llm.Request) (<-chan llm.Chunk, error)
+}
+
 // Upstream is the read subset of the Chess.com client needed by refresh.
 // Analyze jobs use the pipeline's own upstream interface.
 type Upstream interface {
@@ -83,7 +88,7 @@ func WithCooldowns(c Cooldowns) Option { return func(s *Server) { s.cooldowns = 
 func WithUpstream(u Upstream) Option { return func(s *Server) { s.upstream = u } }
 
 // WithLLM enables the streaming coach chat.
-func WithLLM(c llm.Client) Option { return func(s *Server) { s.llm = c } }
+func WithLLM(c Streamer) Option { return func(s *Server) { s.llm = c } }
 
 // WithDailyCap enables the shared LLM request budget.
 func WithDailyCap(c DailyCap) Option { return func(s *Server) { s.dailyCap = c } }
@@ -97,7 +102,7 @@ type Server struct {
 	limiter   RateLimiter
 	cooldowns Cooldowns
 	upstream  Upstream
-	llm       llm.Client
+	llm       Streamer
 	dailyCap  DailyCap
 	loads     singleflight.Group
 	clock     func() time.Time

@@ -171,6 +171,7 @@ func TestGenerateRejectsExtraFieldsAndFairPlay(t *testing.T) {
 func TestGenerateRejectsInventedNumbers(t *testing.T) {
 	cases := map[string]string{
 		"invented rating":  "Your rating is 2200 and your endgame conversion is 0.72.",
+		"invented count":   "You won 9 games with strong endgame technique.",
 		"invented decimal": "Your endgame conversion is 0.91.",
 		"derived percent":  "You convert 72% of your endgames.",
 	}
@@ -193,7 +194,7 @@ func TestGenerateRejectsInventedNumbers(t *testing.T) {
 func TestGenerateAcceptsRoundedRealNumbers(t *testing.T) {
 	payload := strings.Replace(validInsightJSON(),
 		"A solid blitz profile built on endgame technique.",
-		"Over 200 blitz games your endgame conversion is 0.72.", 1)
+		"1. Over 200 blitz games your endgame conversion is 0.72.", 1)
 	fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
 		return llm.Response{Text: payload, Model: "m"}, nil
 	}}

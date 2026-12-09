@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,7 @@ type GeminiConfig struct {
 	APIKey     string
 	Model      string
 	BaseURL    string
+	UserAgent  string
 	HTTPClient *http.Client
 	Timeout    time.Duration
 	MaxRetries int
@@ -45,6 +47,7 @@ type Gemini struct {
 	apiKey     string
 	model      string
 	baseURL    string
+	userAgent  string
 	http       *http.Client
 	timeout    time.Duration
 	maxRetries int
@@ -73,7 +76,7 @@ func NewGemini(cfg GeminiConfig) (*Gemini, error) {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, fmt.Errorf("gemini base url must be http or https")
 	}
-	if parsed.Host == "" {
+	if parsed.Hostname() == "" {
 		return nil, errors.New("gemini base url must include a host")
 	}
 	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
@@ -88,9 +91,17 @@ func NewGemini(cfg GeminiConfig) (*Gemini, error) {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 60 * time.Second
 	}
-	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{}
+	baseClient := &http.Client{}
+	if cfg.HTTPClient != nil {
+		baseClient = cfg.HTTPClient
 	}
+	// Never follow a redirect: the API key is a custom header, so a cross-origin
+	// or HTTPS-to-HTTP redirect could expose it. A 3xx is returned as HTTPError.
+	client := *baseClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	cfg.HTTPClient = &client
 	if cfg.Sleep == nil {
 		cfg.Sleep = sleepContext
 	}
@@ -99,7 +110,7 @@ func NewGemini(cfg GeminiConfig) (*Gemini, error) {
 	}
 	return &Gemini{
 		apiKey: cfg.APIKey, model: cfg.Model, baseURL: base,
-		http: cfg.HTTPClient, timeout: cfg.Timeout,
+		userAgent: cfg.UserAgent, http: cfg.HTTPClient, timeout: cfg.Timeout,
 		maxRetries: cfg.MaxRetries, retryBase: cfg.RetryBase,
 		sleep: cfg.Sleep, log: cfg.Log,
 	}, nil
@@ -151,17 +162,17 @@ func (g *Gemini) Stream(ctx context.Context, req Request) (<-chan Chunk, error) 
 		return nil, err
 	}
 
-	out := make(chan Chunk, 16)
+	emitter := newChunkEmitter(parentCtx)
 	go func() {
-		defer close(out)
 		defer func() { _ = resp.Body.Close() }()
 		defer cancel()
-		g.readStream(parentCtx, streamCtx, resp.Body, out)
+		g.readStream(parentCtx, streamCtx, resp.Body, emitter)
+		emitter.close()
 	}()
-	return out, nil
+	return emitter.out, nil
 }
 
-func (g *Gemini) readStream(parentCtx, streamCtx context.Context, body io.Reader, out chan<- Chunk) {
+func (g *Gemini) readStream(parentCtx, streamCtx context.Context, body io.Reader, out *chunkEmitter) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), maxResponseBytes)
 
@@ -189,12 +200,12 @@ func (g *Gemini) readStream(parentCtx, streamCtx context.Context, body io.Reader
 		}
 		parsed, err := decodeGemini([]byte(payload))
 		if err != nil {
-			sendFinalChunk(out, Chunk{Err: err})
+			out.send(Chunk{Err: err})
 			return
 		}
 		lastMeta = parsed
 		if reason := blockedReason(parsed); reason != "" {
-			sendFinalChunk(out, Chunk{Err: fmt.Errorf("%w: %s", ErrBlocked, reason)})
+			out.send(Chunk{Err: fmt.Errorf("%w: %s", ErrBlocked, reason)})
 			return
 		}
 		for _, candidate := range parsed.Candidates {
@@ -206,13 +217,10 @@ func (g *Gemini) readStream(parentCtx, streamCtx context.Context, body io.Reader
 					continue
 				}
 				emitted = true
-				if !sendChunk(streamCtx, out, Chunk{Text: part.Text}) {
-					g.finishInterrupted(parentCtx, streamCtx, out, streamCtx.Err())
-					return
-				}
+				out.send(Chunk{Text: part.Text})
 			}
 			if candidate.FinishReason == "MAX_TOKENS" {
-				sendFinalChunk(out, Chunk{Err: ErrTruncated})
+				out.send(Chunk{Err: ErrTruncated})
 				return
 			}
 		}
@@ -226,14 +234,14 @@ func (g *Gemini) readStream(parentCtx, streamCtx context.Context, body io.Reader
 	}
 	if !terminal {
 		if !emitted {
-			sendFinalChunk(out, Chunk{Err: ErrEmpty})
+			out.send(Chunk{Err: ErrEmpty})
 		} else {
-			sendFinalChunk(out, Chunk{Err: fmt.Errorf("%w: stream ended before a finish reason", ErrTruncated)})
+			out.send(Chunk{Err: fmt.Errorf("%w: stream ended before a finish reason", ErrTruncated)})
 		}
 		return
 	}
 	if !emitted {
-		sendFinalChunk(out, Chunk{Err: ErrEmpty})
+		out.send(Chunk{Err: ErrEmpty})
 		return
 	}
 	g.logUsage(streamCtx, lastMeta, "stream")
@@ -242,18 +250,18 @@ func (g *Gemini) readStream(parentCtx, streamCtx context.Context, body io.Reader
 // finishInterrupted reports a timeout or read failure as a terminal error.
 // Caller cancellation stays silent, and the final send is bounded so a
 // consumer that stopped reading cannot leak the goroutine.
-func (g *Gemini) finishInterrupted(parentCtx, streamCtx context.Context, out chan<- Chunk, readErr error) {
+func (g *Gemini) finishInterrupted(parentCtx, streamCtx context.Context, out *chunkEmitter, readErr error) {
 	if parentCtx.Err() != nil {
 		return
 	}
 	if errors.Is(streamCtx.Err(), context.DeadlineExceeded) {
-		sendFinalChunk(out, Chunk{Err: fmt.Errorf("%w: stream deadline exceeded", ErrTruncated)})
+		out.send(Chunk{Err: fmt.Errorf("%w: stream deadline exceeded", ErrTruncated)})
 		return
 	}
 	if readErr == nil {
 		readErr = errors.New("stream interrupted")
 	}
-	sendFinalChunk(out, Chunk{Err: fmt.Errorf("read gemini stream: %w", readErr)})
+	out.send(Chunk{Err: fmt.Errorf("read gemini stream: %w", readErr)})
 }
 
 func (g *Gemini) requestBody(req Request) ([]byte, error) {
@@ -318,6 +326,9 @@ func (g *Gemini) post(ctx context.Context, target string, body []byte) (*http.Re
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("x-goog-api-key", g.apiKey)
+		if g.userAgent != "" {
+			req.Header.Set("User-Agent", g.userAgent)
+		}
 
 		resp, err := g.http.Do(req)
 		if err != nil {
@@ -355,11 +366,13 @@ func (g *Gemini) post(ctx context.Context, target string, body []byte) (*http.Re
 
 func (g *Gemini) wait(ctx context.Context, attempt int, retryAfter time.Duration) error {
 	delay := g.retryBase << attempt
-	if retryAfter > delay {
-		delay = retryAfter
-	}
 	if delay > maxRetryWait {
 		delay = maxRetryWait
+	}
+	// Do not shorten a provider-requested delay. The request context still
+	// bounds the wait, and an expired deadline returns instead of retrying.
+	if retryAfter > delay {
+		delay = retryAfter
 	}
 	return g.sleep(ctx, delay)
 }
@@ -505,23 +518,91 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func sendChunk(ctx context.Context, out chan<- Chunk, chunk Chunk) bool {
+// chunkEmitter decouples SSE parsing from a slow consumer with an internal
+// queue. A terminal error is never dropped because the output channel was full;
+// the request context bounds how long the sender waits for a disconnected
+// client.
+type chunkEmitter struct {
+	ctx    context.Context
+	out    chan Chunk
+	wake   chan struct{}
+	mu     sync.Mutex
+	queue  []Chunk
+	closed bool
+}
+
+func newChunkEmitter(ctx context.Context) *chunkEmitter {
+	e := &chunkEmitter{
+		ctx:  ctx,
+		out:  make(chan Chunk),
+		wake: make(chan struct{}, 1),
+	}
+	go e.run()
+	return e
+}
+
+func (e *chunkEmitter) send(chunk Chunk) {
+	e.mu.Lock()
+	if !e.closed {
+		e.queue = append(e.queue, chunk)
+	}
+	e.mu.Unlock()
 	select {
-	case <-ctx.Done():
-		return false
-	case out <- chunk:
-		return true
+	case e.wake <- struct{}{}:
+	default:
 	}
 }
 
-// sendFinalChunk delivers a terminal error even after the request context has
-// expired, but gives up after a short wait so the goroutine cannot leak when
-// nobody is reading.
-func sendFinalChunk(out chan<- Chunk, chunk Chunk) {
-	timer := time.NewTimer(time.Second)
-	defer timer.Stop()
+func (e *chunkEmitter) close() {
+	e.mu.Lock()
+	e.closed = true
+	e.mu.Unlock()
 	select {
-	case out <- chunk:
-	case <-timer.C:
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (e *chunkEmitter) run() {
+	defer close(e.out)
+	for {
+		chunk, ok := e.next()
+		if !ok {
+			return
+		}
+		if chunk.Err != nil {
+			select {
+			case e.out <- chunk:
+			case <-e.ctx.Done():
+			}
+			return
+		}
+		select {
+		case e.out <- chunk:
+		case <-e.ctx.Done():
+			return
+		}
+	}
+}
+
+func (e *chunkEmitter) next() (Chunk, bool) {
+	for {
+		e.mu.Lock()
+		if len(e.queue) > 0 {
+			chunk := e.queue[0]
+			e.queue = e.queue[1:]
+			e.mu.Unlock()
+			return chunk, true
+		}
+		closed := e.closed
+		e.mu.Unlock()
+		if closed {
+			return Chunk{}, false
+		}
+		select {
+		case <-e.wake:
+		case <-e.ctx.Done():
+			return Chunk{}, false
+		}
 	}
 }

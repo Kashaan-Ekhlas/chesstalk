@@ -86,7 +86,7 @@ func runWorker() error {
 		dailyCap = cache.NewDailyCap(redis, cfg.LLMDailyCap)
 	}
 	pipeline := jobs.NewPipeline(cfg, st, client, scorer, log, nil, cacheWriter)
-	pipeline.SetInsights(coach.NewService(newLLMClient(cfg, log), cfg.LLMModel, dailyCap, log, nil))
+	pipeline.SetInsights(newInsightsService(cfg, redis, dailyCap, log))
 	worker := jobs.NewWorker(cfg, st, map[string]jobs.Handler{
 		jobs.KindAnalyze: jobs.NewAnalyzeHandler(pipeline),
 	}, log)
@@ -144,7 +144,7 @@ func runReanalyze(args []string) error {
 		dailyCap = cache.NewDailyCap(redis, cfg.LLMDailyCap)
 	}
 	reanalyzer := jobs.NewReanalyzer(st, scorer, log, cacheWriter, nil)
-	reanalyzer.SetInsights(coach.NewService(newLLMClient(cfg, log), cfg.LLMModel, dailyCap, log, nil))
+	reanalyzer.SetInsights(newInsightsService(cfg, redis, dailyCap, log))
 	summary, err := reanalyzer.Run(ctx, jobs.ReanalyzeOptions{
 		Username: *username,
 		Force:    *force,
@@ -177,19 +177,40 @@ func openRedis(ctx context.Context, cfg config.Config, log *slog.Logger) *cache.
 	return r
 }
 
+// newInsightsService returns a service that can call the provider only when a
+// key is present and, for a positive daily cap, shared budget storage exists.
+// Otherwise it returns a template-only service so analysis never spends
+// unmetered.
+func newInsightsService(cfg config.Config, redis *cache.Redis, dailyCap coach.Cap, log *slog.Logger) *coach.Service {
+	if cfg.GeminiAPIKey == "" {
+		log.Info("GEMINI_API_KEY not set; AI insights use deterministic templates")
+		return coach.NewService(nil, "", nil, log, nil)
+	}
+	if !cfg.LLMReady(redis != nil) {
+		log.Warn("llm disabled: a positive LLM_DAILY_CAP requires Redis; AI insights use templates")
+		return coach.NewService(nil, "", nil, log, nil)
+	}
+	client := newLLMClient(cfg, log)
+	if client == nil {
+		return coach.NewService(nil, "", nil, log, nil)
+	}
+	return coach.NewService(client, cfg.LLMModel, dailyCap, log, nil)
+}
+
 // newLLMClient returns nil when no key is configured. The product then uses
 // deterministic template insights and disables coach chat.
-func newLLMClient(cfg config.Config, log *slog.Logger) llm.Client {
+func newLLMClient(cfg config.Config, log *slog.Logger) coach.Completer {
 	if cfg.GeminiAPIKey == "" {
 		log.Info("GEMINI_API_KEY not set; AI insights use deterministic templates")
 		return nil
 	}
 	client, err := llm.NewGemini(llm.GeminiConfig{
-		APIKey:  cfg.GeminiAPIKey,
-		Model:   cfg.LLMModel,
-		BaseURL: cfg.LLMBaseURL,
-		Timeout: cfg.LLMTimeout,
-		Log:     log,
+		APIKey:    cfg.GeminiAPIKey,
+		Model:     cfg.LLMModel,
+		BaseURL:   cfg.LLMBaseURL,
+		UserAgent: cfg.ChesscomUserAgent,
+		Timeout:   cfg.LLMTimeout,
+		Log:       log,
 	})
 	if err != nil {
 		log.Warn("gemini client disabled", slog.Any("error", err))

@@ -4,9 +4,7 @@
 package llm
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -61,21 +59,19 @@ type Chunk struct {
 	Err  error
 }
 
-// Client is implemented by the Gemini client and the test fake.
-type Client interface {
-	Complete(ctx context.Context, req Request) (Response, error)
-	Stream(ctx context.Context, req Request) (<-chan Chunk, error)
-}
+// Error is a constant sentinel error. Constant values keep exported identities
+// immutable, while errors.Is still compares them by value.
+type Error string
+
+func (e Error) Error() string { return string(e) }
 
 // ErrBlocked means the provider refused the prompt or completion for safety
 // reasons. Callers fall back to deterministic text.
-var ErrBlocked = errors.New("llm response blocked")
-
-// ErrEmpty means the provider returned no usable text.
-var ErrEmpty = errors.New("llm returned no text")
-
-// ErrTruncated means the completion hit the output limit.
-var ErrTruncated = errors.New("llm response was truncated")
+const (
+	ErrBlocked   Error = "llm response blocked"
+	ErrEmpty     Error = "llm returned no text"
+	ErrTruncated Error = "llm response was truncated"
+)
 
 // HTTPError is a non-retryable provider response.
 type HTTPError struct {

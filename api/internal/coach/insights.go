@@ -43,10 +43,15 @@ type Cap interface {
 	Allow(ctx context.Context) (bool, error)
 }
 
+// Completer is the non-streaming provider surface needed for insights.
+type Completer interface {
+	Complete(ctx context.Context, req llm.Request) (llm.Response, error)
+}
+
 // Service generates insight prose. A nil client is a supported configuration:
 // it returns deterministic template text so the product works without a key.
 type Service struct {
-	client llm.Client
+	client Completer
 	model  string
 	cap    Cap
 	log    *slog.Logger
@@ -55,7 +60,7 @@ type Service struct {
 
 // NewService wires insight generation. model is recorded on AI responses and
 // cap may be nil in tests.
-func NewService(client llm.Client, model string, daily Cap, log *slog.Logger, now func() time.Time) *Service {
+func NewService(client Completer, model string, daily Cap, log *slog.Logger, now func() time.Time) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -331,7 +336,10 @@ func allowedMetricKeys(current analysis.PlayerAnalysis) map[string]struct{} {
 	return allowed
 }
 
-var numberClaimPattern = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
+var (
+	numberClaimPattern = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
+	listMarkerPattern  = regexp.MustCompile(`(?m)^\s*\d+[.)]\s+`)
+)
 
 // allowedNumberStrings collects every number the model is permitted to repeat.
 // The LLM may describe the data but must not invent a rating, count or date.
@@ -339,11 +347,6 @@ var numberClaimPattern = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
 // and "2.56" both pass, while an unlisted "2200" does not.
 func allowedNumberStrings(current analysis.PlayerAnalysis) map[string]struct{} {
 	allowed := make(map[string]struct{}, 128)
-	for i := range 10 {
-		// Small integers are list markers and ordinal words such as "1." or
-		// "two training actions"; they carry no statistical claim.
-		allowed[strconv.Itoa(i)] = struct{}{}
-	}
 	data, err := json.Marshal(struct {
 		Player      analysis.Player            `json:"player"`
 		Window      analysis.Window            `json:"window"`
@@ -383,6 +386,9 @@ func addNumberVariants(allowed map[string]struct{}, value float64) {
 }
 
 func validateNumberClaims(field, text string, allowed map[string]struct{}) error {
+	// List markers are structural, not statistical claims. Strip them before
+	// checking so "1." does not become an unverified count.
+	text = listMarkerPattern.ReplaceAllString(text, "")
 	for _, token := range numberClaimPattern.FindAllString(text, -1) {
 		if _, ok := allowed[token]; ok {
 			continue
