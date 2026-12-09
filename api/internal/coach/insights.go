@@ -345,34 +345,54 @@ var (
 // The LLM may describe the data but must not invent a rating, count or date.
 // Rounded and truncated variants of real values are accepted so "2.565657"
 // and "2.56" both pass, while an unlisted "2200" does not.
+//
+// Only typed statistical fields are collected. Serialising the whole document
+// would admit digits embedded in a username ("erik2200") or URL as if they were
+// verified statistics.
 func allowedNumberStrings(current analysis.PlayerAnalysis) map[string]struct{} {
-	allowed := make(map[string]struct{}, 128)
-	data, err := json.Marshal(struct {
-		Player      analysis.Player            `json:"player"`
-		Window      analysis.Window            `json:"window"`
-		Confidence  analysis.Confidence        `json:"confidence"`
-		Card        analysis.Card              `json:"card"`
-		Radar       []analysis.RadarAxis       `json:"radar"`
-		Metrics     map[string]analysis.Metric `json:"metrics"`
-		Ratings     analysis.Ratings           `json:"ratings"`
-		AsOf        string                     `json:"as_of"`
-		DataThrough string                     `json:"data_through"`
-	}{
-		Player: current.Player, Window: current.Window, Confidence: current.Confidence,
-		Card: current.Card, Radar: current.Radar, Metrics: current.Metrics,
-		Ratings: current.Ratings, AsOf: current.AsOf, DataThrough: current.DataThrough,
-	})
-	if err != nil {
-		return allowed
+	allowed := make(map[string]struct{}, 160)
+	addInt := func(value int) {
+		addNumberVariants(allowed, float64(value))
 	}
-	for _, token := range numberClaimPattern.FindAllString(string(data), -1) {
-		allowed[token] = struct{}{}
-		value, err := strconv.ParseFloat(token, 64)
-		if err != nil {
-			continue
-		}
+	addFloat := func(value float64) {
 		addNumberVariants(allowed, value)
 	}
+
+	addInt(int(current.Player.PlayerID))
+	addInt(current.SchemaVersion)
+	addInt(current.ScoringVersion)
+
+	addInt(current.Window.GamesAnalyzed)
+	addInt(current.Window.MonthsCovered)
+	for _, games := range current.Window.GamesByTime {
+		addInt(games)
+	}
+
+	addInt(current.Confidence.Games)
+
+	card := current.Card
+	addInt(card.OVR)
+	addInt(card.ATK)
+	addInt(card.DEF)
+	addInt(card.MNT)
+	for _, value := range card.Strength.Evidence {
+		addFloat(value)
+	}
+	for _, value := range card.Weakness.Evidence {
+		addFloat(value)
+	}
+
+	for _, axis := range current.Radar {
+		addInt(axis.Value)
+		addInt(axis.N)
+	}
+	for _, metric := range current.Metrics {
+		addFloat(metric.Value)
+		addInt(metric.N)
+	}
+	addInt(current.Ratings.Current)
+	addInt(current.Ratings.Peak)
+
 	return allowed
 }
 

@@ -308,6 +308,45 @@ func TestGeminiStream(t *testing.T) {
 	}
 }
 
+func TestGeminiStreamStopsWhenConsumerAbandons(t *testing.T) {
+	delta := `data: {"candidates":[{"content":{"parts":[{"text":"x"}]}}]}` + "\n\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			t.Error("test server cannot flush")
+			return
+		}
+		for range 5 {
+			_, _ = io.WriteString(w, delta)
+			flusher.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	client := testClient(t, server, func(cfg *GeminiConfig) {
+		cfg.Timeout = 120 * time.Millisecond
+	})
+	stream, err := client.Stream(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}})
+	if err != nil {
+		t.Fatalf("Stream() error = %v", err)
+	}
+	if _, ok := <-stream; !ok {
+		t.Fatal("stream closed before delivering a delta")
+	}
+	// Abandon the channel past the configured delivery bound; the emitter must
+	// release its goroutine instead of blocking forever.
+	time.Sleep(350 * time.Millisecond)
+	select {
+	case _, ok := <-stream:
+		if ok {
+			t.Error("stream delivered another chunk after the delivery bound")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("emitter leaked after the consumer stopped reading")
+	}
+}
+
 func TestGeminiStreamKeepsTerminalErrorWhenConsumerPauses(t *testing.T) {
 	delta := `data: {"candidates":[{"content":{"parts":[{"text":"x"}]}}]}` + "\n\n"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

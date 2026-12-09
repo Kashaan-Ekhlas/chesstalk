@@ -42,8 +42,10 @@ type Config struct {
 	GeminiAPIKey string
 	LLMModel     string
 	LLMBaseURL   string
-	LLMDailyCap  int
-	LLMTimeout   time.Duration
+	// LLMDailyCap limits logical LLM completions per UTC day. A completion may
+	// retry inside the client; those attempts share the completion's unit.
+	LLMDailyCap int
+	LLMTimeout  time.Duration
 
 	CORSOrigins []string
 

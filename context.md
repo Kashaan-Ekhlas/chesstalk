@@ -273,7 +273,8 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
   block in the first user turn. Prompt-injection tests cover hostile usernames/display names,
   and the prompt forbids fair-play speculation and out-of-scope tasks.
 - Shared daily cap: Redis counter `llm:requests:YYYY-MM-DD` reset at UTC midnight
-  (`LLM_DAILY_CAP`, `0` = unlimited), used by insights and chat. Chat also enforces per-IP and
+  (`LLM_DAILY_CAP`, `0` = unlimited), used by insights and chat. The cap counts logical
+  completions; provider retries inside one completion share its unit. Chat also enforces per-IP and
   per-player limits and fails closed if Redis/the cap is unavailable; insight generation
   degrades to templates instead of failing the job. No key required: the API answers chat with
   a friendly `503 coach_unavailable` and analysis uses template insights.
@@ -356,6 +357,29 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
 Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
+
+### 2026-12-09 — Phase 6 CodeRabbit round 3 (base `phase-5-complete`, 5 findings)
+
+- **Major — digits embedded in player strings were accepted as statistics.** Accepted and fixed:
+  `allowedNumberStrings` now walks typed statistical fields (ratings, card, radar, metrics, counts,
+  evidence) instead of serialising the whole document, so a username such as `erik2200` cannot
+  legitimise `"Your rating is 2200."`. Added a username-digit test.
+- **Major question — a short HTTP write deadline could cut a valid chat stream.** Refuted: the API
+  server sets `WriteTimeout: 2m`, matching the chat handler's deadline. A live SSE chat streamed
+  deltas and completed normally.
+- **Major question — a capped client could run without `WithDailyCap`.** Refuted: `WithDailyCap` is
+  always installed after Redis opens, and `Config.LLMReady` refuses to build a client when a
+  positive cap has no budget storage. The two conditions cannot diverge.
+- **Major — the stream emitter could leak when a caller abandons the channel.** Accepted and fixed:
+  each delivery now has the configured client timeout as an upper bound in addition to caller
+  cancellation. Queued chunks (including terminal errors) still survive a pause shorter than the
+  bound. Added an abandon-after-first-delta test.
+- **Major question — internal retries can exceed the daily cap.** Resolved as a documented
+  contract: `LLM_DAILY_CAP` counts logical completions, and provider retries inside one completion
+  share its reservation. The config field comment and `.env.example` now say this explicitly.
+
+Verification after round 3: `make test`, `make lint`, `make vet`, `make sqlc-check` and
+`make test-integration` are clean.
 
 ### 2026-12-09 — Phase 6 CodeRabbit round 2 (base `phase-5-complete`, 10 findings)
 

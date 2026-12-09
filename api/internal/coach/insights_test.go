@@ -191,6 +191,23 @@ func TestGenerateRejectsInventedNumbers(t *testing.T) {
 	}
 }
 
+func TestGenerateRejectsDigitsFromUsername(t *testing.T) {
+	current := testAnalysis()
+	current.Player.Username = "erik2200"
+	current.Player.DisplayUsername = "erik2200"
+	payload := strings.Replace(validInsightJSON(),
+		"A solid blitz profile built on endgame technique.",
+		"Your rating is 2200.", 1)
+	fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
+		return llm.Response{Text: payload, Model: "m"}, nil
+	}}
+	service := NewService(fake, "m", nil, nil, nil)
+	insights := service.Generate(context.Background(), current)
+	if insights.AIGenerated {
+		t.Fatal("digits embedded in a username were treated as a supported statistic")
+	}
+}
+
 func TestGenerateAcceptsRoundedRealNumbers(t *testing.T) {
 	payload := strings.Replace(validInsightJSON(),
 		"A solid blitz profile built on endgame technique.",

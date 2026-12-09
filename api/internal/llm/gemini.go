@@ -162,7 +162,7 @@ func (g *Gemini) Stream(ctx context.Context, req Request) (<-chan Chunk, error) 
 		return nil, err
 	}
 
-	emitter := newChunkEmitter(parentCtx)
+	emitter := newChunkEmitter(parentCtx, g.timeout)
 	go func() {
 		defer func() { _ = resp.Body.Close() }()
 		defer cancel()
@@ -519,23 +519,25 @@ func isLoopbackHost(host string) bool {
 }
 
 // chunkEmitter decouples SSE parsing from a slow consumer with an internal
-// queue. A terminal error is never dropped because the output channel was full;
-// the request context bounds how long the sender waits for a disconnected
-// client.
+// queue. A terminal error is never dropped because the output channel was full.
+// The request context and a per-delivery bound keep the goroutine from leaking
+// when a caller abandons the channel without cancelling.
 type chunkEmitter struct {
-	ctx    context.Context
-	out    chan Chunk
-	wake   chan struct{}
-	mu     sync.Mutex
-	queue  []Chunk
-	closed bool
+	ctx     context.Context
+	out     chan Chunk
+	wake    chan struct{}
+	timeout time.Duration
+	mu      sync.Mutex
+	queue   []Chunk
+	closed  bool
 }
 
-func newChunkEmitter(ctx context.Context) *chunkEmitter {
+func newChunkEmitter(ctx context.Context, timeout time.Duration) *chunkEmitter {
 	e := &chunkEmitter{
-		ctx:  ctx,
-		out:  make(chan Chunk),
-		wake: make(chan struct{}, 1),
+		ctx:     ctx,
+		out:     make(chan Chunk),
+		wake:    make(chan struct{}, 1),
+		timeout: timeout,
 	}
 	go e.run()
 	return e
@@ -570,18 +572,36 @@ func (e *chunkEmitter) run() {
 		if !ok {
 			return
 		}
-		if chunk.Err != nil {
-			select {
-			case e.out <- chunk:
-			case <-e.ctx.Done():
-			}
+		if !e.deliver(chunk) {
 			return
 		}
+		if chunk.Err != nil {
+			return
+		}
+	}
+}
+
+// deliver waits for the consumer, caller cancellation, or the delivery bound.
+// A paused consumer still receives queued chunks (including a terminal error)
+// as long as it resumes before the bound.
+func (e *chunkEmitter) deliver(chunk Chunk) bool {
+	if e.timeout <= 0 {
 		select {
 		case e.out <- chunk:
+			return true
 		case <-e.ctx.Done():
-			return
+			return false
 		}
+	}
+	timer := time.NewTimer(e.timeout)
+	defer timer.Stop()
+	select {
+	case e.out <- chunk:
+		return true
+	case <-e.ctx.Done():
+		return false
+	case <-timer.C:
+		return false
 	}
 }
 
