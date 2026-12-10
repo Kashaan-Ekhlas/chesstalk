@@ -6,7 +6,8 @@ import { useCallback, useEffect, useState } from "react";
 import { AnalyzingPanel } from "@/components/AnalyzingPanel";
 import { AsOfBar, Toast } from "@/components/AsOfBar";
 import { CoachDrawer } from "@/components/CoachDrawer";
-import { InsightsPanel, MetricsTable } from "@/components/InsightsPanel";
+import { InsightsPanel } from "@/components/InsightsPanel";
+import { MetricsTable } from "@/components/MetricsTable";
 import { PieceIcon } from "@/components/PieceIcon";
 import { PlayerCard } from "@/components/PlayerCard";
 import { RadarChart } from "@/components/RadarChart";
@@ -15,6 +16,20 @@ import { StatePanel } from "@/components/StatePanel";
 import { archetypeFor } from "@/lib/archetypes";
 import { formatCount, titleCase } from "@/lib/format";
 import { usePlayerAnalysis } from "@/lib/usePlayerAnalysis";
+
+const TIME_CLASSES = [
+  { key: "bullet", label: "Bullet" },
+  { key: "blitz", label: "Blitz" },
+  { key: "rapid", label: "Rapid" },
+  { key: "daily", label: "Daily" },
+] as const;
+
+type TimeClass = (typeof TIME_CLASSES)[number]["key"];
+
+function parseTimeClass(value: string | null): TimeClass | "" {
+  const found = TIME_CLASSES.find((item) => item.key === value);
+  return found ? found.key : "";
+}
 
 function PlayerSkeleton() {
   return (
@@ -45,12 +60,67 @@ function LayoutSkeleton() {
   );
 }
 
+function TimeClassPicker({
+  active,
+  counts,
+  onSelect,
+}: {
+  active: string;
+  counts: Record<string, number>;
+  onSelect: (timeClass: string) => void;
+}) {
+  return (
+    <nav
+      aria-label="Time class"
+      className="flex flex-wrap items-center gap-2 rounded-panel border border-brass/50 bg-liquorice-soft/70 p-2"
+    >
+      <span className="px-1 font-mono text-xs uppercase tracking-[0.16em] text-egghead-dim">
+        Time class
+      </span>
+      {TIME_CLASSES.map((item) => {
+        const count = counts[item.key] ?? 0;
+        const selected = item.key === active;
+        const disabled = !selected && count === 0;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            aria-pressed={selected}
+            disabled={disabled}
+            title={
+              disabled
+                ? `No ${item.key} games in the analysed window`
+                : `Analyse ${item.key} games`
+            }
+            onClick={() => onSelect(item.key)}
+            className={`inline-flex min-h-9 items-center gap-2 rounded border px-3 text-sm transition ${
+              selected
+                ? "border-glaze bg-glaze font-semibold text-liquorice"
+                : "border-brass/60 text-egghead hover:border-glaze disabled:cursor-not-allowed disabled:border-brass/30 disabled:text-egghead-dim/60"
+            }`}
+          >
+            {item.label}
+            {count > 0 ? (
+              <span
+                className={`font-mono text-[0.68rem] ${selected ? "text-liquorice/80" : "text-egghead-dim"}`}
+              >
+                {formatCount(count)}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
 export function PlayerView() {
   const params = useSearchParams();
   const router = useRouter();
   const username = (params.get("username") ?? "").trim();
+  const timeClass = parseTimeClass(params.get("time_class"));
   const { phase, analysis, job, error, errorKind, notice, refreshing, retry, refresh } =
-    usePlayerAnalysis(username);
+    usePlayerAnalysis(username, timeClass);
   const [coachOpen, setCoachOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -64,6 +134,15 @@ export function PlayerView() {
 
   const dismissToast = useCallback(() => setToast(null), []);
   const closeCoach = useCallback(() => setCoachOpen(false), []);
+  const selectTimeClass = useCallback(
+    (next: string) => {
+      if (next === analysis?.window.time_class) return;
+      const query = new URLSearchParams({ username });
+      query.set("time_class", next);
+      router.push(`/player?${query.toString()}`);
+    },
+    [analysis?.window.time_class, router, username],
+  );
 
   if (!username) {
     return (
@@ -184,6 +263,14 @@ export function PlayerView() {
         onRefresh={() => void refresh()}
       />
 
+      <div className="mt-4">
+        <TimeClassPicker
+          active={sample.time_class}
+          counts={sample.games_by_time_class}
+          onSelect={selectTimeClass}
+        />
+      </div>
+
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,360px)_1fr] lg:items-start">
         <div className="mx-auto w-full max-w-[360px] lg:sticky lg:top-6 lg:mx-0">
           <PlayerCard analysis={analysisData} />
@@ -224,7 +311,7 @@ export function PlayerView() {
             >
               The shape of the game
             </h2>
-            <p className="mt-1 text-sm text-egghead-dim">
+            <p className="mt-1 text-sm text-egghead">
               Six axes, each scored 0–99. Unavailable axes are labelled n/a, never
               plotted as zero.
             </p>

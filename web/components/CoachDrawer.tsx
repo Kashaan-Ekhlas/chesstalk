@@ -44,6 +44,7 @@ export function CoachDrawer({ analysis, open, onClose }: CoachDrawerProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const stickRef = useRef(true);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -99,8 +100,17 @@ export function CoachDrawer({ analysis, open, onClose }: CoachDrawerProps) {
 
   useEffect(() => {
     const node = scrollRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
+    // Streaming can produce many deltas; only chase the bottom while the
+    // reader is already there, otherwise they lose their place mid-answer.
+    if (node && stickRef.current) node.scrollTop = node.scrollHeight;
   }, [messages, streaming]);
+
+  const onScroll = () => {
+    const node = scrollRef.current;
+    if (!node) return;
+    stickRef.current =
+      node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+  };
 
   const send = async (text: string) => {
     const question = text.trim();
@@ -108,6 +118,7 @@ export function CoachDrawer({ analysis, open, onClose }: CoachDrawerProps) {
 
     setError(null);
     setInput("");
+    stickRef.current = true;
     const outgoing: ChatMessage[] = [
       ...messages,
       { role: "user" as const, content: question },
@@ -121,6 +132,7 @@ export function CoachDrawer({ analysis, open, onClose }: CoachDrawerProps) {
     try {
       await streamChat(analysis.player.username, {
         messages: outgoing,
+        timeClass: analysis.window.time_class,
         signal: controller.signal,
         onDelta: (delta) => {
           setMessages((current) => {
@@ -227,6 +239,7 @@ export function CoachDrawer({ analysis, open, onClose }: CoachDrawerProps) {
 
         <div
           ref={scrollRef}
+          onScroll={onScroll}
           className="flex-1 space-y-3 overflow-y-auto p-4"
           aria-live="polite"
         >
@@ -310,6 +323,9 @@ export function CoachDrawer({ analysis, open, onClose }: CoachDrawerProps) {
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
+              // Enter during IME composition confirms a candidate; it must not
+              // send the message.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 void send(input);

@@ -15,6 +15,15 @@ function countryFlag(code: string | null): string | null {
   );
 }
 
+const CARD_TIERS = ["walnut", "brass", "ivory", "emerald"] as const;
+
+/** Keeps an unexpected server value from producing an unstyled card. */
+function safeTier(tier: string): (typeof CARD_TIERS)[number] {
+  return CARD_TIERS.includes(tier as (typeof CARD_TIERS)[number])
+    ? (tier as (typeof CARD_TIERS)[number])
+    : "walnut";
+}
+
 function Stat({
   label,
   value,
@@ -40,9 +49,6 @@ function Stat({
           style={{ width: `${width}%` }}
         />
       </div>
-      <span className="sr-only">
-        {label} {value} out of 99
-      </span>
     </div>
   );
 }
@@ -81,7 +87,9 @@ interface PlayerCardProps {
 export function PlayerCard({ analysis, className = "" }: PlayerCardProps) {
   const { player, card, window: sample, confidence, as_of } = analysis;
   const primary = archetypeFor(card.archetype);
-  const secondary = archetypeFor(card.secondary_archetype);
+  const secondary = card.secondary_archetype
+    ? archetypeFor(card.secondary_archetype)
+    : null;
   const flag = countryFlag(player.country_code);
   const faceRef = useRef<HTMLDivElement>(null);
 
@@ -93,9 +101,7 @@ export function PlayerCard({ analysis, className = "" }: PlayerCardProps) {
     node.style.setProperty("--sheen-y", `${event.clientY - rect.top}px`);
   };
 
-  const tier = ["walnut", "brass", "ivory", "emerald"].includes(card.tier)
-    ? card.tier
-    : "walnut";
+  const tier = safeTier(card.tier);
 
   const summary = [
     `${player.display_username}, overall ${card.ovr} out of 99.`,
@@ -113,10 +119,10 @@ export function PlayerCard({ analysis, className = "" }: PlayerCardProps) {
   return (
     <article
       className={`player-card card-tier-${tier} ${className}`}
-      aria-label={summary}
       data-tier={tier}
       onPointerMove={moveSheen}
     >
+      <p className="sr-only">{summary}</p>
       <div ref={faceRef} className="player-card-face">
         <div className="card-sheen" aria-hidden="true" />
         <div className="card-watermark" aria-hidden="true">
@@ -189,7 +195,7 @@ export function PlayerCard({ analysis, className = "" }: PlayerCardProps) {
           <p className="text-[0.68rem] leading-tight opacity-75">
             {primary.tagline}
           </p>
-          {secondary.piece !== primary.piece ? (
+          {secondary && secondary.piece !== primary.piece ? (
             <p className="mt-0.5 flex items-center justify-center gap-1 text-[0.65rem] opacity-70">
               <PieceIcon piece={secondary.piece} size={11} />
               with {secondary.name.replace(/^The /, "")} tendencies
@@ -229,11 +235,12 @@ export function MiniCard({
   href: string;
 }) {
   const primary = archetypeFor(analysis.card.archetype);
+  const tier = safeTier(analysis.card.tier);
   return (
     <a
       href={href}
-      className={`mini-card card-tier-${analysis.card.tier}`}
-      data-tier={analysis.card.tier}
+      className={`mini-card card-tier-${tier}`}
+      data-tier={tier}
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">

@@ -28,6 +28,7 @@ type Store interface {
 	InsertFeedback(ctx context.Context, message string, rating *int) (int64, error)
 	GetPlayerByUsername(ctx context.Context, username string) (store.Player, error)
 	LatestAnalysis(ctx context.Context, playerID int64) (store.AnalysisRecord, error)
+	LatestAnalysisForTimeClass(ctx context.Context, playerID int64, timeClass string) (store.AnalysisRecord, error)
 	EnqueueJob(ctx context.Context, in store.EnqueueInput) (store.Job, error)
 	GetJob(ctx context.Context, id int64) (store.Job, error)
 }

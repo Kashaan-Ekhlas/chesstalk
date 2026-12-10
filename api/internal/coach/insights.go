@@ -25,7 +25,7 @@ import (
 // Prompt versions are stored with every analysis so a prompt change can be
 // rolled out and audited.
 const (
-	InsightsPromptVersion = "insights-v1"
+	InsightsPromptVersion = "insights-v2"
 	TemplatePromptVersion = "template-v1"
 	ChatPromptVersion     = "chat-v1"
 )
@@ -140,6 +140,7 @@ func (s *Service) Generate(ctx context.Context, current analysis.PlayerAnalysis)
 		if parsed.Model == "" {
 			parsed.Model = s.model
 		}
+		parsed.Summary = SummaryLine(current)
 		parsed.PromptVersion = InsightsPromptVersion
 		parsed.GeneratedAt = s.now().UTC().Format(time.RFC3339)
 		return parsed
@@ -148,7 +149,6 @@ func (s *Service) Generate(ctx context.Context, current analysis.PlayerAnalysis)
 }
 
 type wireInsights struct {
-	Summary      string     `json:"summary"`
 	Playstyle    string     `json:"playstyle"`
 	Strengths    []wireItem `json:"strengths"`
 	Weaknesses   []wireItem `json:"weaknesses"`
@@ -189,6 +189,7 @@ Rules:
 - Cite only metric keys that appear in metrics. Put those keys in metric_keys.
 - Summarise the playstyle, name strengths and weaknesses, and give concrete training tips that follow from the weakness evidence.
 - If confidence is low or provisional, say so plainly.
+- Do not greet the reader or add a summary paragraph; the opening sentence is generated separately.
 - Never speculate about cheating, fair play, bans, personal life, age, location or identity.
 - Keep a warm, practical coaching tone. Use plain text, no markdown.
 - Reply with JSON only, matching the supplied schema.`
@@ -210,14 +211,13 @@ func insightsSchema() json.RawMessage {
 	schema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"summary":       map[string]any{"type": "string"},
 			"playstyle":     map[string]any{"type": "string"},
 			"strengths":     items,
 			"weaknesses":    items,
 			"training_tips": items,
 		},
-		"required":         []string{"summary", "playstyle", "strengths", "weaknesses", "training_tips"},
-		"propertyOrdering": []string{"summary", "playstyle", "strengths", "weaknesses", "training_tips"},
+		"required":         []string{"playstyle", "strengths", "weaknesses", "training_tips"},
+		"propertyOrdering": []string{"playstyle", "strengths", "weaknesses", "training_tips"},
 	}
 	encoded, _ := json.Marshal(schema)
 	return encoded
@@ -242,10 +242,6 @@ func parseInsights(raw string, current analysis.PlayerAnalysis) (analysis.Insigh
 	}
 
 	numbers := allowedNumberStrings(current)
-	summary, err := cleanText("summary", wire.Summary, maxSummaryChars, numbers)
-	if err != nil {
-		return analysis.Insights{}, err
-	}
 	playstyle, err := cleanText("playstyle", wire.Playstyle, maxPlaystyleChars, numbers)
 	if err != nil {
 		return analysis.Insights{}, err
@@ -264,7 +260,7 @@ func parseInsights(raw string, current analysis.PlayerAnalysis) (analysis.Insigh
 		return analysis.Insights{}, err
 	}
 	return analysis.Insights{
-		Summary:      summary,
+		Summary:      SummaryLine(current),
 		Playstyle:    playstyle,
 		Strengths:    strengths,
 		Weaknesses:   weaknesses,

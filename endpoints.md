@@ -16,12 +16,15 @@ All responses are JSON. Errors use the envelope
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/v1/players/{username}/analyze` | Returns the current analysis (`200`) or enqueues an analysis job (`202`). The job is deduplicated per player. Strict rate limit; fails closed if the limiter is unavailable. |
-| `POST` | `/api/v1/players/{username}/refresh` | Cheaply re-checks Chess.com for new games. Returns `200 {"status":"up_to_date"}` when nothing changed or `202` with a job when it did. Enforces a per-player cooldown (`429` with `can_refresh_at`). |
-| `GET` | `/api/v1/players/{username}/analysis` | Returns the newest published analysis for a player. Includes response-only freshness fields `stale` and `can_refresh_at`. Returns `404` until a card exists. |
-| `POST` | `/api/v1/players/{username}/chat` | Streams a scoped coach answer over SSE. Body: `{"messages":[{"role":"user","content":"..."}]}` with at most 12 recent turns. Returns `409` until the player is analysed, `503` when no LLM is configured, and `429` on the chat rate limit or daily cap. Strict rate limit; fails closed without Redis. |
+| `POST` | `/api/v1/players/{username}/analyze?time_class={class}` | Returns the current analysis (`200`) or enqueues an analysis job (`202`). The job is deduplicated per player and per requested time class. An explicit class the player has never played returns `422 no_games_in_time_class`. Strict rate limit; fails closed if the limiter is unavailable. |
+| `POST` | `/api/v1/players/{username}/refresh?time_class={class}` | Cheaply re-checks Chess.com for new games. Returns `200 {"status":"up_to_date"}` when nothing changed or `202` with a job when it did. Enforces a per-player, per-class cooldown (`429` with `can_refresh_at`). |
+| `GET` | `/api/v1/players/{username}/analysis?time_class={class}` | Returns the newest published analysis for a player (optionally pinned to one class). Includes response-only freshness fields `stale` and `can_refresh_at`. Returns `404` until a card exists. Old rows with a null scouting report are filled with the deterministic summary on read. |
+| `POST` | `/api/v1/players/{username}/chat?time_class={class}` | Streams a scoped coach answer over SSE. Body: `{"messages":[{"role":"user","content":"..."}]}` with at most 12 recent turns. Returns `409` until the player is analysed, `503` when no LLM is configured, and `429` on the chat rate limit or daily cap. Strict rate limit; fails closed without Redis. |
 
 `username` is the public Chess.com username: 2-25 letters, digits, `_` or `-`, case-insensitive.
+`time_class` is optional on all player routes: `bullet`, `blitz`, `rapid` or `daily`. Omit it to
+read the newest card regardless of class; the worker then auto-selects the configured default or
+the busiest class.
 
 ### Coach SSE events
 
@@ -43,7 +46,7 @@ a labelled untrusted JSON block. Heartbeat comments are sent every 15 seconds.
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/v1/compare?a={username}&b={username}` | Returns both current analyses as `{"a": {...}, "b": {...}}` with freshness fields. Returns `409` with `details.missing` (`["a"]`/`["b"]`) when a side has not been analysed. |
+| `GET` | `/api/v1/compare?a={username}&b={username}&time_class={class}` | Returns both current analyses as `{"a": {...}, "b": {...}}` with freshness fields. `time_class` is optional and applies to both sides. Returns `409` with `details.missing` (`["a"]`/`["b"]`) when a side has not been analysed. |
 
 ## Jobs
 

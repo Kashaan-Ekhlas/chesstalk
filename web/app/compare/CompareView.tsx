@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, compare, friendlyError } from "@/lib/api";
 import { AXES } from "@/lib/archetypes";
 import type { Comparison, PlayerAnalysis, RadarAxisName } from "@/lib/types";
@@ -68,16 +68,29 @@ export function CompareView() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const requestRef = useRef(0);
 
+  // Only the newest comparison may update the view. Aborting the previous
+  // request also prevents a slower response from replacing a newer result.
   const run = useCallback(async (left: string, right: string) => {
     if (!left || !right) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const requestId = ++requestRef.current;
+
     setLoading(true);
     setError(null);
     setMissing([]);
     setResult(null);
     try {
-      setResult(await compare(left, right));
+      const next = await compare(left, right, controller.signal);
+      if (requestId !== requestRef.current) return;
+      setResult(next);
     } catch (caught) {
+      if (requestId !== requestRef.current) return;
+      if (caught instanceof DOMException && caught.name === "AbortError") return;
       if (caught instanceof ApiError && caught.code === "analysis_not_found") {
         const sides = caught.details?.missing;
         if (Array.isArray(sides)) {
@@ -89,9 +102,11 @@ export function CompareView() {
         setError(friendlyError(caught));
       }
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
   }, []);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
     const left = params.get("a") ?? "";

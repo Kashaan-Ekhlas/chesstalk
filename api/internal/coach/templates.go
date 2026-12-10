@@ -14,26 +14,9 @@ import (
 func TemplateInsights(current analysis.PlayerAnalysis, generatedAt time.Time) analysis.Insights {
 	strength := current.Card.Strength
 	weakness := current.Card.Weakness
-	display := displayName(current)
-	games := current.Window.GamesAnalyzed
-	timeClass := current.Window.TimeClass
-	if timeClass == "" {
-		timeClass = "analysed"
-	}
-
-	summary := fmt.Sprintf(
-		"%s is a %s player with an OVR of %d from %d %s games. "+
-			"The card reads %d attack, %d defence and %d mental, with %s as the standout strength and %s as the clearest room to improve.",
-		display, titleCase(current.Card.Archetype), current.Card.OVR, games, timeClass,
-		current.Card.ATK, current.Card.DEF, current.Card.MNT,
-		lowerLabel(strength.Label), lowerLabel(weakness.Label),
-	)
-	if current.Card.Provisional || strings.EqualFold(current.Confidence.Level, "low") {
-		summary += " This sample is small, so treat the read as provisional."
-	}
 
 	return analysis.Insights{
-		Summary: summary,
+		Summary: SummaryLine(current),
 		Playstyle: fmt.Sprintf(
 			"The profile leans toward %s. Every sentence here is generated from the same deterministic metrics as the card, not from extra scouting.",
 			titleCase(current.Card.Archetype),
@@ -45,6 +28,43 @@ func TemplateInsights(current analysis.PlayerAnalysis, generatedAt time.Time) an
 		PromptVersion: TemplatePromptVersion,
 		GeneratedAt:   generatedAt.UTC().Format(time.RFC3339),
 	}
+}
+
+// SummaryLine is the one deterministic opening sentence of the scouting
+// report. It is computed in Go so the confidence wording and sample size are
+// always consistent with the card, whatever the LLM writes.
+func SummaryLine(current analysis.PlayerAnalysis) string {
+	display := displayName(current)
+	class := strings.ToLower(strings.TrimSpace(current.Window.TimeClass))
+	if class == "" {
+		class = "recent"
+	}
+	confidence := strings.ToLower(strings.TrimSpace(current.Confidence.Level))
+	if confidence == "" {
+		confidence = "unknown"
+	}
+	return fmt.Sprintf(
+		"We analysed %s %s games for the player %q with %s confidence.",
+		formatCount(current.Window.GamesAnalyzed), class, display, confidence,
+	)
+}
+
+// formatCount groups thousands so the sentence reads like the card.
+func formatCount(n int) string {
+	sign := ""
+	if n < 0 {
+		sign = "-"
+		n = -n
+	}
+	digits := fmt.Sprintf("%d", n)
+	var out strings.Builder
+	for i, digit := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			out.WriteByte(',')
+		}
+		out.WriteRune(digit)
+	}
+	return sign + out.String()
 }
 
 func templateItem(insight analysis.Insight, kind string) analysis.InsightItem {
@@ -110,14 +130,6 @@ func displayName(current analysis.PlayerAnalysis) string {
 
 func humaniseKey(key string) string {
 	return strings.ReplaceAll(key, "_", " ")
-}
-
-func lowerLabel(label string) string {
-	label = strings.TrimSpace(label)
-	if label == "" {
-		return "the measured profile"
-	}
-	return strings.ToLower(label[:1]) + label[1:]
 }
 
 func titleCase(value string) string {

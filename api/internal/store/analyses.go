@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store/db"
@@ -64,7 +65,16 @@ func (s *Store) InsertAnalysis(ctx context.Context, in AnalysisInput) (AnalysisR
 
 // LatestAnalysis returns the newest analysis for a player.
 func (s *Store) LatestAnalysis(ctx context.Context, playerID int64) (AnalysisRecord, error) {
-	row, err := s.q.LatestAnalysisByPlayer(ctx, playerID)
+	return s.LatestAnalysisForTimeClass(ctx, playerID, "")
+}
+
+// LatestAnalysisForTimeClass returns the newest analysis for one time class,
+// or the newest analysis of any class when timeClass is empty.
+func (s *Store) LatestAnalysisForTimeClass(ctx context.Context, playerID int64, timeClass string) (AnalysisRecord, error) {
+	row, err := s.q.LatestAnalysisByPlayerTimeClass(ctx, db.LatestAnalysisByPlayerTimeClassParams{
+		PlayerID:  playerID,
+		TimeClass: strings.ToLower(strings.TrimSpace(timeClass)),
+	})
 	if err != nil {
 		return AnalysisRecord{}, fmt.Errorf("latest analysis: %w", mapErr(err))
 	}

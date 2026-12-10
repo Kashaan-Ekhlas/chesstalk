@@ -39,17 +39,17 @@ describe("RadarChart", () => {
     ).toBeInTheDocument();
   });
 
-  it("exposes a focusable marker per available axis", () => {
+  it("keeps the drawing decorative and exposes values in the data table", () => {
     const analysis = analysisFixture();
-    render(<RadarChart axes={analysis.radar} nameA="erik" />);
-    const markers = screen
-      .getAllByRole("img")
-      .filter((node) => node.getAttribute("tabindex") === "0");
-    expect(markers).toHaveLength(5);
-    expect(
-      markers.some((node) =>
-        node.getAttribute("aria-label")?.includes("Attack 33 out of 99"),
-      ),
-    ).toBe(true);
+    const { container } = render(<RadarChart axes={analysis.radar} nameA="erik" />);
+
+    // Interactive markers inside a role="img" cannot be reached, so the SVG is
+    // decorative and the values live in the table below it.
+    expect(container.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+    const table = screen.getByRole("table", {
+      name: /radar values and sample sizes/i,
+    });
+    expect(within(table).getByRole("rowheader", { name: "Attack" })).toBeInTheDocument();
+    expect(within(table).getAllByRole("cell").length).toBeGreaterThan(0);
   });
 });

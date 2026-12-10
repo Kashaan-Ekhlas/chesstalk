@@ -81,9 +81,13 @@ function apiErrorKind(error: unknown): ErrorKind {
   return "generic";
 }
 
-export function usePlayerAnalysis(username: string) {
+export function usePlayerAnalysis(username: string, timeClass = "") {
   const [state, setState] = useState<PlayerState>(INITIAL);
   const abortRef = useRef<AbortController | null>(null);
+
+  // A refresh or retry can replace the controller owned by the username
+  // effect, so make sure the last one is cancelled when this view unmounts.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const poll = useCallback(
     async (job: Job, signal: AbortSignal): Promise<PlayerAnalysis> => {
@@ -93,7 +97,7 @@ export function usePlayerAnalysis(username: string) {
       // typical wait.
       while (Date.now() - started < 15 * 60 * 1000) {
         if (current.status === "succeeded") {
-          const analysis = await getAnalysis(username, signal);
+          const analysis = await getAnalysis(username, timeClass, signal);
           if (!analysis) {
             throw new ApiError(404, {
               code: "analysis_not_found",
@@ -115,21 +119,21 @@ export function usePlayerAnalysis(username: string) {
       }
       throw new Error("The analysis is taking longer than expected. Try again.");
     },
-    [username],
+    [username, timeClass],
   );
 
   const run = useCallback(
     async (signal: AbortSignal) => {
       setState({ ...INITIAL, phase: "loading" });
       try {
-        const existing = await getAnalysis(username, signal);
+        const existing = await getAnalysis(username, timeClass, signal);
         if (signal.aborted) return;
         if (existing) {
           setState({ ...INITIAL, phase: "ready", analysis: existing });
           return;
         }
 
-        const started = await analyze(username, signal);
+        const started = await analyze(username, timeClass, signal);
         if (signal.aborted) return;
         if (started.kind === "analysis") {
           setState({ ...INITIAL, phase: "ready", analysis: started.analysis });
@@ -160,7 +164,7 @@ export function usePlayerAnalysis(username: string) {
         }));
       }
     },
-    [poll, username],
+    [poll, username, timeClass],
   );
 
   useEffect(() => {
@@ -193,12 +197,14 @@ export function usePlayerAnalysis(username: string) {
       notice: null,
     }));
     try {
-      const result = await refresh(username, controller.signal);
+      const result = await refresh(username, timeClass, controller.signal);
       if (result.kind === "up_to_date") {
         setState((previous) => ({
           ...previous,
           refreshing: false,
           notice: "Already up to date.",
+          error: null,
+          errorKind: "generic",
         }));
         return;
       }
@@ -220,7 +226,7 @@ export function usePlayerAnalysis(username: string) {
         phase: previous.analysis ? "ready" : "error",
       }));
     }
-  }, [poll, username]);
+  }, [poll, username, timeClass]);
 
   return { ...state, retry, refresh: doRefresh };
 }

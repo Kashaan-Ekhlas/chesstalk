@@ -206,7 +206,7 @@ func TestPipelineAnalyze(t *testing.T) {
 	p, up, repo := pipelineFixture()
 	var progressMu sync.Mutex
 	var updates []Progress
-	result, err := p.Analyze(context.Background(), "Erik", func(update Progress) {
+	result, err := p.Analyze(context.Background(), "Erik", "", func(update Progress) {
 		progressMu.Lock()
 		updates = append(updates, update)
 		progressMu.Unlock()
@@ -301,7 +301,7 @@ func TestPipelineReusesStoredFacts(t *testing.T) {
 		GameURL: "https://c/blitz-win", EndTime: time.Unix(100, 0).UTC(),
 		TimeClass: "blitz", FeaturesVersion: analysis.FeaturesVersion,
 	}}
-	result, err := p.Analyze(context.Background(), "erik", nil)
+	result, err := p.Analyze(context.Background(), "erik", "", nil)
 	if err != nil {
 		t.Fatalf("Analyze() error = %v", err)
 	}
@@ -324,7 +324,7 @@ func TestPipelineReextractsStaleFeaturesVersion(t *testing.T) {
 		GameURL: "https://c/blitz-win", EndTime: time.Unix(100, 0).UTC(),
 		TimeClass: "blitz", FeaturesVersion: analysis.FeaturesVersion - 1,
 	}}
-	if _, err := p.Analyze(context.Background(), "erik", nil); err != nil {
+	if _, err := p.Analyze(context.Background(), "erik", "", nil); err != nil {
 		t.Fatalf("Analyze() error = %v", err)
 	}
 	repo.mu.Lock()
@@ -349,7 +349,7 @@ func TestPipelineWritesAnalysisCache(t *testing.T) {
 	p, _, _ := pipelineFixture()
 	cacheWriter := &captureCache{}
 	p.cache = cacheWriter
-	if _, err := p.Analyze(context.Background(), "erik", nil); err != nil {
+	if _, err := p.Analyze(context.Background(), "erik", "", nil); err != nil {
 		t.Fatalf("Analyze() error = %v", err)
 	}
 	if cacheWriter.key == "" || len(cacheWriter.body) == 0 {
@@ -363,18 +363,18 @@ func TestPipelineWritesAnalysisCache(t *testing.T) {
 func TestPipelineAnalyzeErrors(t *testing.T) {
 	p, up, _ := pipelineFixture()
 	up.err = errors.New("upstream down")
-	if _, err := p.Analyze(context.Background(), "erik", nil); !errors.Is(err, up.err) {
+	if _, err := p.Analyze(context.Background(), "erik", "", nil); !errors.Is(err, up.err) {
 		t.Fatalf("Analyze() error = %v, want upstream error", err)
 	}
 
 	p, up, _ = pipelineFixture()
 	up.months = map[string][]chesscom.Game{"2024-01": {}, "2024-02": {}}
-	if _, err := p.Analyze(context.Background(), "erik", nil); !errors.Is(err, ErrNoGames) {
+	if _, err := p.Analyze(context.Background(), "erik", "", nil); !errors.Is(err, ErrNoGames) {
 		t.Fatalf("Analyze() error = %v, want ErrNoGames", err)
 	}
 
 	p, _, _ = pipelineFixture()
-	if _, err := p.Analyze(context.Background(), "not a username!", nil); err == nil {
+	if _, err := p.Analyze(context.Background(), "not a username!", "", nil); err == nil {
 		t.Fatal("invalid username accepted")
 	}
 }
@@ -382,7 +382,7 @@ func TestPipelineAnalyzeErrors(t *testing.T) {
 func TestPipelineAnalyzeTimeClassOverride(t *testing.T) {
 	p, _, repo := pipelineFixture()
 	p.cfg.AnalysisTimeClass = "bullet"
-	result, err := p.Analyze(context.Background(), "erik", nil)
+	result, err := p.Analyze(context.Background(), "erik", "", nil)
 	if err != nil {
 		t.Fatalf("Analyze() error = %v", err)
 	}
@@ -400,7 +400,7 @@ func TestPipelineAnalyzeContextCancelled(t *testing.T) {
 	p, _, _ := pipelineFixture()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := p.Analyze(ctx, "erik", nil); err == nil {
+	if _, err := p.Analyze(ctx, "erik", "", nil); err == nil {
 		t.Fatal("cancelled analysis succeeded")
 	}
 }

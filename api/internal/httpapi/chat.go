@@ -30,6 +30,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	timeClass, ok := timeClassParam(w, r)
+	if !ok {
+		return
+	}
 	if s.llm == nil {
 		writeError(w, http.StatusServiceUnavailable, "coach_unavailable",
 			"The coach is not configured on this instance. The stats-based insights still work.", nil)
@@ -63,7 +67,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	raw, err := s.loadAnalysis(r.Context(), username)
+	raw, err := s.loadAnalysis(r.Context(), username, timeClass)
 	if err != nil {
 		if errors.Is(err, errPlayerNotFound) || errors.Is(err, errAnalysisNotFound) {
 			writeError(w, http.StatusConflict, "analysis_not_found",

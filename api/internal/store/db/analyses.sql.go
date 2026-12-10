@@ -120,3 +120,37 @@ func (q *Queries) LatestAnalysisByPlayer(ctx context.Context, playerID int64) (A
 	)
 	return i, err
 }
+
+const latestAnalysisByPlayerTimeClass = `-- name: LatestAnalysisByPlayerTimeClass :one
+SELECT id, player_id, schema_version, scoring_version, features_version, window_info, as_of, data_through, result, insights, llm_model, prompt_version, created_at FROM analyses
+WHERE player_id = $1
+  AND ($2::text = '' OR window_info->>'time_class' = $2::text)
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type LatestAnalysisByPlayerTimeClassParams struct {
+	PlayerID  int64  `json:"player_id"`
+	TimeClass string `json:"time_class"`
+}
+
+func (q *Queries) LatestAnalysisByPlayerTimeClass(ctx context.Context, arg LatestAnalysisByPlayerTimeClassParams) (Analysis, error) {
+	row := q.db.QueryRow(ctx, latestAnalysisByPlayerTimeClass, arg.PlayerID, arg.TimeClass)
+	var i Analysis
+	err := row.Scan(
+		&i.ID,
+		&i.PlayerID,
+		&i.SchemaVersion,
+		&i.ScoringVersion,
+		&i.FeaturesVersion,
+		&i.WindowInfo,
+		&i.AsOf,
+		&i.DataThrough,
+		&i.Result,
+		&i.Insights,
+		&i.LlmModel,
+		&i.PromptVersion,
+		&i.CreatedAt,
+	)
+	return i, err
+}

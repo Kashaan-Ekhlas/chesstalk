@@ -241,10 +241,17 @@ func (r *Reanalyzer) reanalyzePlayer(ctx context.Context, player store.Player, o
 		return outcomeCurrent, err
 	}
 	if r.cache != nil {
-		key := cache.AnalysisKey(result.SchemaVersion, result.ScoringVersion,
-			analysis.FeaturesVersion, player.Username)
+		key := cache.AnalysisKeyForTimeClass(result.SchemaVersion, result.ScoringVersion,
+			analysis.FeaturesVersion, player.Username, result.Window.TimeClass)
 		if err := r.cache.Set(ctx, key, resultJSON); err != nil {
 			r.log.WarnContext(ctx, "write analysis cache", slog.Any("error", err))
+		}
+		latestKey := cache.AnalysisKey(result.SchemaVersion, result.ScoringVersion,
+			analysis.FeaturesVersion, player.Username)
+		if latestKey != key {
+			if err := r.cache.Set(ctx, latestKey, resultJSON); err != nil {
+				r.log.WarnContext(ctx, "write latest analysis cache", slog.Any("error", err))
+			}
 		}
 	}
 	return outcomeRescored, nil

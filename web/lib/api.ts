@@ -90,17 +90,22 @@ function isMissingAnalysis(error: unknown): boolean {
 /** Returns null when the player has no published analysis yet. */
 export async function getAnalysis(
   username: string,
+  timeClass?: string,
   signal?: AbortSignal,
 ): Promise<PlayerAnalysis | null> {
   try {
     return await request<PlayerAnalysis>(
-      `/players/${encodeURIComponent(username)}/analysis`,
+      `/players/${encodeURIComponent(username)}/analysis${timeClassQuery(timeClass)}`,
       { signal },
     );
   } catch (error) {
     if (isMissingAnalysis(error)) return null;
     throw error;
   }
+}
+
+function timeClassQuery(timeClass?: string): string {
+  return timeClass ? `?time_class=${encodeURIComponent(timeClass)}` : "";
 }
 
 export type AnalyzeResponse =
@@ -110,10 +115,11 @@ export type AnalyzeResponse =
 /** Returns a current analysis or starts a background job. */
 export async function analyze(
   username: string,
+  timeClass?: string,
   signal?: AbortSignal,
 ): Promise<AnalyzeResponse> {
   const response = await fetch(
-    `${API_ROOT}/players/${encodeURIComponent(username)}/analyze`,
+    `${API_ROOT}/players/${encodeURIComponent(username)}/analyze${timeClassQuery(timeClass)}`,
     { method: "POST", headers: { Accept: "application/json" }, signal },
   );
 
@@ -151,10 +157,11 @@ export type RefreshResponse =
 
 export async function refresh(
   username: string,
+  timeClass?: string,
   signal?: AbortSignal,
 ): Promise<RefreshResponse> {
   const response = await fetch(
-    `${API_ROOT}/players/${encodeURIComponent(username)}/refresh`,
+    `${API_ROOT}/players/${encodeURIComponent(username)}/refresh${timeClassQuery(timeClass)}`,
     { method: "POST", headers: { Accept: "application/json" }, signal },
   );
 
@@ -206,6 +213,7 @@ export function sendFeedback(input: FeedbackInput): Promise<{ status: string }> 
 
 export interface StreamChatOptions {
   messages: ChatMessage[];
+  timeClass?: string;
   signal?: AbortSignal;
   onDelta: (text: string) => void;
   onError?: (message: string) => void;
@@ -234,10 +242,10 @@ function parseEvent(raw: string): SseEvent | null {
  */
 export async function streamChat(
   username: string,
-  { messages, signal, onDelta, onError, onDone }: StreamChatOptions,
+  { messages, timeClass, signal, onDelta, onError, onDone }: StreamChatOptions,
 ): Promise<void> {
   const response = await fetch(
-    `${API_ROOT}/players/${encodeURIComponent(username)}/chat`,
+    `${API_ROOT}/players/${encodeURIComponent(username)}/chat${timeClassQuery(timeClass)}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },

@@ -14,9 +14,29 @@ import (
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/analysis"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/cache"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/chesscom"
+	"github.com/Kashaan-Ekhlas/chesstalk/internal/coach"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/jobs"
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/store"
 )
+
+var validTimeClasses = map[string]bool{
+	"bullet": true, "blitz": true, "rapid": true, "daily": true,
+}
+
+// timeClassParam validates the optional time_class query parameter. Empty
+// means "whatever card is newest", which keeps old clients working.
+func timeClassParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	class := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("time_class")))
+	if class == "" {
+		return "", true
+	}
+	if !validTimeClasses[class] {
+		writeError(w, http.StatusBadRequest, "invalid_time_class",
+			"time_class must be bullet, blitz, rapid or daily.", nil)
+		return "", false
+	}
+	return class, true
+}
 
 // jobView is the public representation of a background job.
 type jobView struct {
@@ -72,17 +92,17 @@ func usernameParam(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 // analysisCacheKey is shared with the worker so a completed analysis is
 // immediately readable through the cache.
-func (s *Server) analysisCacheKey(username string) string {
-	return cache.AnalysisKey(analysis.SchemaVersion, analysis.ScoringVersion,
-		analysis.FeaturesVersion, username)
+func (s *Server) analysisCacheKey(username, timeClass string) string {
+	return cache.AnalysisKeyForTimeClass(analysis.SchemaVersion, analysis.ScoringVersion,
+		analysis.FeaturesVersion, username, timeClass)
 }
 
 // loadAnalysis returns the serialised current-version analysis, using Redis as
 // a read-through cache. Cache failures fail open to Postgres so read endpoints
-// keep working without Redis.
-func (s *Server) loadAnalysis(ctx context.Context, username string) ([]byte, error) {
+// keep working without Redis. An empty timeClass returns the newest card.
+func (s *Server) loadAnalysis(ctx context.Context, username, timeClass string) ([]byte, error) {
 	lower := strings.ToLower(username)
-	key := s.analysisCacheKey(lower)
+	key := s.analysisCacheKey(lower, timeClass)
 	if s.cache != nil {
 		body, ok, err := s.cache.Get(ctx, key)
 		if err != nil {
@@ -105,7 +125,7 @@ func (s *Server) loadAnalysis(ctx context.Context, username string) ([]byte, err
 	ch := s.loads.DoChan(key, func() (any, error) {
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		return s.loadAnalysisFromStore(loadCtx, key, lower)
+		return s.loadAnalysisFromStore(loadCtx, key, lower, timeClass)
 	})
 	select {
 	case <-ctx.Done():
@@ -122,7 +142,7 @@ func (s *Server) loadAnalysis(ctx context.Context, username string) ([]byte, err
 	}
 }
 
-func (s *Server) loadAnalysisFromStore(ctx context.Context, key, lower string) ([]byte, error) {
+func (s *Server) loadAnalysisFromStore(ctx context.Context, key, lower, timeClass string) ([]byte, error) {
 	player, err := s.store.GetPlayerByUsername(ctx, lower)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -130,7 +150,7 @@ func (s *Server) loadAnalysisFromStore(ctx context.Context, key, lower string) (
 		}
 		return nil, fmt.Errorf("load player: %w", err)
 	}
-	record, err := s.store.LatestAnalysis(ctx, player.ID)
+	record, err := s.store.LatestAnalysisForTimeClass(ctx, player.ID, timeClass)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			s.markAnalysisMissing(ctx, key)
@@ -146,6 +166,29 @@ func (s *Server) loadAnalysisFromStore(ctx context.Context, key, lower string) (
 	}
 
 	body := record.Result
+	// Older rows written before insights were persisted (or by an older
+	// worker) can carry `"insights": null`, and older generated reports opened
+	// with a greeting. Build or refresh the deterministic opening sentence on
+	// read so every card has the same scouting-report statement without
+	// inventing numbers or paying for an LLM call.
+	var doc analysis.PlayerAnalysis
+	if err := json.Unmarshal(body, &doc); err == nil {
+		summary := coach.SummaryLine(doc)
+		changed := false
+		if doc.Insights == nil {
+			fallback := coach.TemplateInsights(doc, record.AsOf)
+			doc.Insights = &fallback
+			changed = true
+		} else if doc.Insights.Summary != summary {
+			doc.Insights.Summary = summary
+			changed = true
+		}
+		if changed {
+			if repaired, err := json.Marshal(doc); err == nil {
+				body = repaired
+			}
+		}
+	}
 	if s.cache != nil {
 		// A conditional fill cannot clobber a card the worker published while
 		// this request was reading Postgres.
@@ -167,7 +210,7 @@ func (s *Server) markAnalysisMissing(ctx context.Context, key string) {
 
 // decorateAnalysis adds the response-only freshness fields without re-encoding
 // the stored document, so every number stays exactly as the engine produced it.
-func (s *Server) decorateAnalysis(ctx context.Context, username string, body []byte) ([]byte, error) {
+func (s *Server) decorateAnalysis(ctx context.Context, username, timeClass string, body []byte) ([]byte, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("decode stored analysis: %w", err)
@@ -185,7 +228,7 @@ func (s *Server) decorateAnalysis(ctx context.Context, username string, body []b
 	doc["stale"] = json.RawMessage(strconv.FormatBool(stale))
 
 	if s.cooldowns != nil {
-		ttl, err := s.cooldowns.TTL(ctx, cache.RefreshKey(username))
+		ttl, err := s.cooldowns.TTL(ctx, cache.RefreshKeyForTimeClass(username, timeClass))
 		if err != nil {
 			s.log.WarnContext(ctx, "read refresh cooldown", slog.Any("error", err))
 		}
@@ -201,13 +244,13 @@ func (s *Server) decorateAnalysis(ctx context.Context, username string, body []b
 	return json.Marshal(doc)
 }
 
-func (s *Server) writeAnalysis(w http.ResponseWriter, r *http.Request, username string, status int) {
-	body, err := s.loadAnalysis(r.Context(), username)
+func (s *Server) writeAnalysis(w http.ResponseWriter, r *http.Request, username, timeClass string, status int) {
+	body, err := s.loadAnalysis(r.Context(), username, timeClass)
 	if err != nil {
 		s.writeAnalysisError(w, r, err)
 		return
 	}
-	decorated, err := s.decorateAnalysis(r.Context(), username, body)
+	decorated, err := s.decorateAnalysis(r.Context(), username, timeClass, body)
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "decorate analysis", slog.Any("error", err))
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the analysis.", nil)
@@ -228,14 +271,17 @@ func (s *Server) writeAnalysisError(w http.ResponseWriter, r *http.Request, err 
 	}
 }
 
-// enqueueAnalyze adds an analyze job, deduplicated per player.
-func (s *Server) enqueueAnalyze(ctx context.Context, username string) (store.Job, error) {
+// enqueueAnalyze adds an analyze job, deduplicated per player and time class.
+func (s *Server) enqueueAnalyze(ctx context.Context, username, timeClass string) (store.Job, error) {
 	lower := strings.ToLower(username)
-	payload, err := json.Marshal(jobs.AnalyzePayload{Username: username})
+	payload, err := json.Marshal(jobs.AnalyzePayload{Username: username, TimeClass: timeClass})
 	if err != nil {
 		return store.Job{}, fmt.Errorf("marshal analyze payload: %w", err)
 	}
 	dedupe := "analyze:" + lower
+	if timeClass != "" {
+		dedupe += ":" + timeClass
+	}
 	job, err := s.store.EnqueueJob(ctx, store.EnqueueInput{
 		Kind:        jobs.KindAnalyze,
 		Payload:     payload,
@@ -258,11 +304,15 @@ func (s *Server) analyze(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	timeClass, ok := timeClassParam(w, r)
+	if !ok {
+		return
+	}
 
-	body, err := s.loadAnalysis(r.Context(), username)
+	body, err := s.loadAnalysis(r.Context(), username, timeClass)
 	switch {
 	case err == nil:
-		decorated, decErr := s.decorateAnalysis(r.Context(), username, body)
+		decorated, decErr := s.decorateAnalysis(r.Context(), username, timeClass, body)
 		if decErr != nil {
 			s.log.ErrorContext(r.Context(), "decorate analysis", slog.Any("error", decErr))
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load the analysis.", nil)
@@ -278,7 +328,29 @@ func (s *Server) analyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := s.enqueueAnalyze(r.Context(), username)
+	// A pinned class that the player has never played would only fail later in
+	// the worker, so reject it now with the classes that do have stats.
+	if timeClass != "" && s.upstream != nil {
+		stats, statsErr := s.upstream.Stats(r.Context(), username)
+		if statsErr != nil {
+			s.writeUpstreamError(w, r, statsErr)
+			return
+		}
+		if stats.ByTimeClass(timeClass) == nil {
+			available := make([]string, 0, len(validTimeClasses))
+			for _, class := range []string{"bullet", "blitz", "rapid", "daily"} {
+				if stats.ByTimeClass(class) != nil {
+					available = append(available, class)
+				}
+			}
+			writeError(w, http.StatusUnprocessableEntity, "no_games_in_time_class",
+				fmt.Sprintf("That player has no rated %s games on Chess.com.", timeClass),
+				map[string]any{"time_class": timeClass, "available": available})
+			return
+		}
+	}
+
+	job, err := s.enqueueAnalyze(r.Context(), username, timeClass)
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "enqueue analysis", slog.Any("error", err))
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not queue the analysis.", nil)
@@ -297,6 +369,10 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	timeClass, ok := timeClassParam(w, r)
+	if !ok {
+		return
+	}
 	if s.upstream == nil {
 		writeError(w, http.StatusServiceUnavailable, "refresh_unavailable",
 			"Refresh is not configured on this instance.", nil)
@@ -304,7 +380,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	lower := strings.ToLower(username)
-	cooldownKey := cache.RefreshKey(lower)
+	cooldownKey := cache.RefreshKeyForTimeClass(lower, timeClass)
 	cooldown := s.cfg.RefreshCooldown
 	if cooldown <= 0 {
 		cooldown = time.Hour
@@ -342,7 +418,8 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	// Stats and the archive list are cheap conditional checks: they keep the
 	// local view of a player fresh and detect a closed or renamed account.
-	if _, err := s.upstream.Stats(r.Context(), username); err != nil {
+	stats, err := s.upstream.Stats(r.Context(), username)
+	if err != nil {
 		s.writeUpstreamError(w, r, err)
 		return
 	}
@@ -350,12 +427,18 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		s.writeUpstreamError(w, r, err)
 		return
 	}
+	if timeClass != "" && stats.ByTimeClass(timeClass) == nil {
+		writeError(w, http.StatusUnprocessableEntity, "no_games_in_time_class",
+			fmt.Sprintf("That player has no rated %s games on Chess.com.", timeClass),
+			map[string]any{"time_class": timeClass})
+		return
+	}
 
 	needsAnalysis := true
 	player, err := s.store.GetPlayerByUsername(r.Context(), lower)
 	switch {
 	case err == nil:
-		record, recErr := s.store.LatestAnalysis(r.Context(), player.ID)
+		record, recErr := s.store.LatestAnalysisForTimeClass(r.Context(), player.ID, timeClass)
 		switch {
 		case recErr == nil:
 			if record.SchemaVersion == analysis.SchemaVersion &&
@@ -384,7 +467,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 
 	now := s.clock().UTC()
 	if needsAnalysis {
-		job, err := s.enqueueAnalyze(r.Context(), username)
+		job, err := s.enqueueAnalyze(r.Context(), username, timeClass)
 		if err != nil {
 			s.log.ErrorContext(r.Context(), "enqueue refresh", slog.Any("error", err))
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not queue the refresh.", nil)
@@ -400,6 +483,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		"status":     "up_to_date",
 		"checked_at": now.Format(time.RFC3339),
 		"username":   profile.Username,
+		"time_class": timeClass,
 	}
 	if s.cooldowns != nil {
 		response["can_refresh_at"] = refreshUntil.Format(time.RFC3339)
@@ -579,7 +663,11 @@ func (s *Server) latestAnalysis(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.writeAnalysis(w, r, username, http.StatusOK)
+	timeClass, ok := timeClassParam(w, r)
+	if !ok {
+		return
+	}
+	s.writeAnalysis(w, r, username, timeClass, http.StatusOK)
 }
 
 // compare returns two current analyses. A missing side is named explicitly so
@@ -587,6 +675,10 @@ func (s *Server) latestAnalysis(w http.ResponseWriter, r *http.Request) {
 func (s *Server) compare(w http.ResponseWriter, r *http.Request) {
 	a := strings.TrimSpace(r.URL.Query().Get("a"))
 	b := strings.TrimSpace(r.URL.Query().Get("b"))
+	timeClass, ok := timeClassParam(w, r)
+	if !ok {
+		return
+	}
 	sides := []struct {
 		key      string
 		username string
@@ -606,7 +698,7 @@ func (s *Server) compare(w http.ResponseWriter, r *http.Request) {
 	bodies := make(map[string]json.RawMessage, 2)
 	missing := make([]string, 0, 2)
 	for _, side := range sides {
-		body, err := s.loadAnalysis(r.Context(), side.username)
+		body, err := s.loadAnalysis(r.Context(), side.username, timeClass)
 		if err != nil {
 			if errors.Is(err, errPlayerNotFound) || errors.Is(err, errAnalysisNotFound) {
 				missing = append(missing, side.key)
@@ -616,7 +708,7 @@ func (s *Server) compare(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load both analyses.", nil)
 			return
 		}
-		decorated, err := s.decorateAnalysis(r.Context(), side.username, body)
+		decorated, err := s.decorateAnalysis(r.Context(), side.username, timeClass, body)
 		if err != nil {
 			s.log.ErrorContext(r.Context(), "decorate comparison", slog.Any("error", err))
 			writeError(w, http.StatusInternalServerError, "internal_error", "Could not load both analyses.", nil)

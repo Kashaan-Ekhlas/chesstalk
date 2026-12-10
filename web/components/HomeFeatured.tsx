@@ -13,7 +13,7 @@ export function HomeFeatured() {
   useEffect(() => {
     const controller = new AbortController();
     void Promise.allSettled(
-      FEATURED.map((username) => getAnalysis(username, controller.signal)),
+      FEATURED.map((username) => getAnalysis(username, "", controller.signal)),
     ).then((results) => {
       if (controller.signal.aborted) return;
       const available: PlayerAnalysis[] = [];
@@ -34,7 +34,7 @@ export function HomeFeatured() {
         {[0, 1, 2].map((index) => (
           <div
             key={index}
-            className="h-36 animate-pulse rounded-card bg-liquorice-soft"
+            className="h-36 animate-pulse rounded-card bg-liquorice-soft motion-reduce:animate-none"
           />
         ))}
       </div>

@@ -17,10 +17,14 @@ export function AsOfBar({
   onRefresh: () => void;
   disabled?: boolean;
 }) {
-  const [now, setNow] = useState(() => Date.now());
+  // Start at zero so the server and first client render agree; the effect
+  // immediately supplies the real clock before any cooldown label is needed.
+  const [now, setNow] = useState(0);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    const update = () => setNow(Date.now());
+    update();
+    const timer = window.setInterval(update, 30_000);
     return () => window.clearInterval(timer);
   }, []);
 

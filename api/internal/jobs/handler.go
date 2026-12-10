@@ -17,7 +17,7 @@ func NewAnalyzeHandler(pipeline *Pipeline) Handler {
 		if err := json.Unmarshal(job.Payload, &payload); err != nil {
 			return nil, fmt.Errorf("decode analyze payload: %w", err)
 		}
-		result, err := pipeline.Analyze(ctx, payload.Username, progress)
+		result, err := pipeline.Analyze(ctx, payload.Username, payload.TimeClass, progress)
 		if err != nil {
 			return nil, err
 		}

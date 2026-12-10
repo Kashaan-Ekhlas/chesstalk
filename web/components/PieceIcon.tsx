@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { PieceName } from "@/lib/archetypes";
 
 interface PieceIconProps {
@@ -8,7 +9,7 @@ interface PieceIconProps {
   title?: string;
 }
 
-const PATHS: Record<PieceName, React.ReactNode> = {
+const PATHS: Record<PieceName, ReactNode> = {
   knight: (
     <>
       <path d="M6 20.4h12V19h-1.6v-5.1c0-2.4-1.1-4.5-3-5.8l1.2-2.1-2-1.2-1.6 1.8-2.9.7-1.2 3.2 1.7 2.1-1.9 2.7c-.5.7-.8 1.6-.8 2.5v3.2H6v1.4Z" />

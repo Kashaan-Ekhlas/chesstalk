@@ -66,7 +66,23 @@ function ItemList({
 
 export function InsightsPanel({ analysis }: { analysis: PlayerAnalysis }) {
   const insights = analysis.insights;
-  if (!insights) return null;
+  if (!insights) {
+    return (
+      <section className="panel p-5 sm:p-6" aria-labelledby="insights-heading">
+        <h2
+          id="insights-heading"
+          className="font-display text-2xl tracking-wide text-liquorice"
+        >
+          The scouting report
+        </h2>
+        <p className="mt-4 max-w-prose text-base leading-relaxed">
+          This card has no scouting report yet. Reports are written whenever an
+          analysis runs, so a card produced by an older or interrupted analysis
+          can be missing one. Refresh the card to generate it.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section
@@ -87,7 +103,7 @@ export function InsightsPanel({ analysis }: { analysis: PlayerAnalysis }) {
         </span>
       </div>
 
-      <p className="mt-4 max-w-prose text-lg leading-relaxed">{insights.summary}</p>
+      <p className="mt-4 max-w-prose text-base leading-relaxed">{insights.summary}</p>
       <p className="mt-2 max-w-prose text-[0.95rem] leading-relaxed text-liquorice/85">
         {insights.playstyle}
       </p>
@@ -119,57 +135,5 @@ export function InsightsPanel({ analysis }: { analysis: PlayerAnalysis }) {
         </p>
       ) : null}
     </section>
-  );
-}
-
-export function MetricsTable({ analysis }: { analysis: PlayerAnalysis }) {
-  const entries = Object.entries(analysis.metrics).sort(([a], [b]) =>
-    a.localeCompare(b),
-  );
-  if (entries.length === 0) return null;
-  return (
-    <details className="panel p-5 sm:p-6">
-      <summary className="cursor-pointer font-display text-xl tracking-wide text-liquorice">
-        The numbers behind the card
-      </summary>
-      <p className="mt-2 text-sm text-liquorice/75">
-        Every figure is computed from public games. Sample sizes matter: a metric
-        with a small n is a hint, not a verdict.
-      </p>
-      <div className="mt-4 overflow-x-auto">
-        <table className="w-full min-w-[28rem] border-collapse text-left text-sm">
-          <thead>
-            <tr className="border-b-2 border-brass/60 font-display text-xs uppercase tracking-wide text-brass">
-              <th scope="col" className="py-2 pr-3">
-                Metric
-              </th>
-              <th scope="col" className="py-2 pr-3 text-right">
-                Value
-              </th>
-              <th scope="col" className="py-2 text-right">
-                Games
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {entries.map(([key, metric]) => (
-              <tr
-                key={key}
-                id={`metric-${key}`}
-                className="scroll-mt-24 border-b border-brass/25"
-              >
-                <th scope="row" className="py-1.5 pr-3 font-normal">
-                  {metricLabel(key)}
-                </th>
-                <td className="py-1.5 pr-3 text-right font-mono">
-                  {formatMetricValue(metric.value)}
-                </td>
-                <td className="py-1.5 text-right font-mono">{metric.n}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </details>
   );
 }

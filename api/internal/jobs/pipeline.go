@@ -129,10 +129,11 @@ func (p *Pipeline) SetInsights(service *coach.Service) {
 	}
 }
 
-// Analyze runs one complete analysis. Upstream requests stay serial because
-// the client owns a shared size-1 limiter; only PGN replay and fact extraction
-// run concurrently, bounded by the CPU count.
-func (p *Pipeline) Analyze(ctx context.Context, username string, progress ProgressFunc) (AnalyzeResult, error) {
+// Analyze runs one complete analysis. An empty timeClass keeps the configured
+// default (or the busiest class) while an explicit class pins the card to that
+// pool. Upstream requests stay serial because the client owns a shared size-1
+// limiter; only PGN replay and fact extraction run concurrently.
+func (p *Pipeline) Analyze(ctx context.Context, username, timeClass string, progress ProgressFunc) (AnalyzeResult, error) {
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
 
@@ -182,7 +183,7 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 	if len(filtered) == 0 {
 		return AnalyzeResult{}, fmt.Errorf("%w for %q", ErrNoGames, canonical)
 	}
-	primary, counts, err := chooseTimeClass(filtered, p.cfg.AnalysisTimeClass)
+	primary, counts, err := chooseTimeClass(filtered, p.timeClassOverride(timeClass))
 	if err != nil {
 		return AnalyzeResult{}, fmt.Errorf("%w for %q", err, canonical)
 	}
@@ -269,7 +270,7 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 
 	// Prefer the previous card's prose when the deterministic numbers barely
 	// moved; refresh should not pay for a new LLM call on every no-op update.
-	previous, previousInsights := p.previousInsights(ctx, playerRecord.ID)
+	previous, previousInsights := p.previousInsights(ctx, playerRecord.ID, primary)
 	generated := p.insights.ForAnalysis(ctx, result, previous, previousInsights)
 	result.Insights = &generated
 
@@ -316,10 +317,19 @@ func (p *Pipeline) Analyze(ctx context.Context, username string, progress Progre
 		return AnalyzeResult{}, err
 	}
 	if p.cache != nil {
-		key := cache.AnalysisKey(result.SchemaVersion, result.ScoringVersion,
-			analysis.FeaturesVersion, playerRecord.Username)
+		key := cache.AnalysisKeyForTimeClass(result.SchemaVersion, result.ScoringVersion,
+			analysis.FeaturesVersion, playerRecord.Username, primary)
 		if err := p.cache.Set(ctx, key, resultJSON); err != nil {
 			p.log.WarnContext(ctx, "write analysis cache", slog.Any("error", err))
+		}
+		// The newest card is also what a request without a time class should
+		// read, so warm that key too.
+		latestKey := cache.AnalysisKey(result.SchemaVersion, result.ScoringVersion,
+			analysis.FeaturesVersion, playerRecord.Username)
+		if latestKey != key {
+			if err := p.cache.Set(ctx, latestKey, resultJSON); err != nil {
+				p.log.WarnContext(ctx, "write latest analysis cache", slog.Any("error", err))
+			}
 		}
 	}
 
@@ -342,14 +352,37 @@ type latestAnalysisReader interface {
 	LatestAnalysis(ctx context.Context, playerID int64) (store.AnalysisRecord, error)
 }
 
+// timeClassAnalysisReader lets the pipeline reuse prose from the same time
+// class instead of a card for a different pool.
+type timeClassAnalysisReader interface {
+	LatestAnalysisForTimeClass(ctx context.Context, playerID int64, timeClass string) (store.AnalysisRecord, error)
+}
+
+// timeClassOverride resolves the requested class, falling back to the
+// configured default. The busiest class wins when both are empty.
+func (p *Pipeline) timeClassOverride(requested string) string {
+	if requested = strings.ToLower(strings.TrimSpace(requested)); requested != "" {
+		return requested
+	}
+	return strings.ToLower(strings.TrimSpace(p.cfg.AnalysisTimeClass))
+}
+
 // previousInsights returns the last published card and its prose, when the
 // repository can supply them. Missing history is not an error.
-func (p *Pipeline) previousInsights(ctx context.Context, playerID int64) (*analysis.PlayerAnalysis, *analysis.Insights) {
+func (p *Pipeline) previousInsights(ctx context.Context, playerID int64, timeClass string) (*analysis.PlayerAnalysis, *analysis.Insights) {
 	reader, ok := p.repo.(latestAnalysisReader)
 	if !ok {
 		return nil, nil
 	}
-	record, err := reader.LatestAnalysis(ctx, playerID)
+	var (
+		record store.AnalysisRecord
+		err    error
+	)
+	if scoped, ok := p.repo.(timeClassAnalysisReader); ok && strings.TrimSpace(timeClass) != "" {
+		record, err = scoped.LatestAnalysisForTimeClass(ctx, playerID, timeClass)
+	} else {
+		record, err = reader.LatestAnalysis(ctx, playerID)
+	}
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			p.log.WarnContext(ctx, "load previous analysis for insight reuse", slog.Any("error", err))

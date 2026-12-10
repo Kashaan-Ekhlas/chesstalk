@@ -64,11 +64,26 @@ func (f *fakeStore) GetPlayerByUsername(_ context.Context, username string) (sto
 }
 
 func (f *fakeStore) LatestAnalysis(_ context.Context, playerID int64) (store.AnalysisRecord, error) {
+	return f.latestAnalysis(playerID, "")
+}
+
+func (f *fakeStore) LatestAnalysisForTimeClass(_ context.Context, playerID int64, timeClass string) (store.AnalysisRecord, error) {
+	return f.latestAnalysis(playerID, timeClass)
+}
+
+func (f *fakeStore) latestAnalysis(playerID int64, timeClass string) (store.AnalysisRecord, error) {
 	if f.analysesByName != nil {
 		for name, record := range f.analysesByName {
-			if f.playersByName[name].ID == playerID {
-				return record, nil
+			if f.playersByName[name].ID != playerID {
+				continue
 			}
+			if timeClass != "" {
+				var window analysis.Window
+				if err := json.Unmarshal(record.Window, &window); err != nil || window.TimeClass != timeClass {
+					return store.AnalysisRecord{}, store.ErrNotFound
+				}
+			}
+			return record, nil
 		}
 		return store.AnalysisRecord{}, store.ErrNotFound
 	}
@@ -149,6 +164,44 @@ func TestAnalyzeEnqueuesFirstAnalysis(t *testing.T) {
 	}
 	if view.ID != 11 || view.Status != store.JobQueued {
 		t.Errorf("job view = %+v", view)
+	}
+}
+
+func TestAnalyzePinsRequestedTimeClass(t *testing.T) {
+	st := &fakeStore{playerErr: store.ErrNotFound}
+	rec := doRequest(t, apiServer(st), http.MethodPost, "/api/v1/players/Erik/analyze?time_class=blitz")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if st.enqueued == nil {
+		t.Fatal("no job enqueued")
+	}
+	if st.enqueued.DedupeKey == nil || *st.enqueued.DedupeKey != "analyze:erik:blitz" {
+		t.Errorf("dedupe key = %v", st.enqueued.DedupeKey)
+	}
+	var payload struct {
+		Username  string `json:"username"`
+		TimeClass string `json:"time_class"`
+	}
+	if err := json.Unmarshal(st.enqueued.Payload, &payload); err != nil {
+		t.Fatalf("payload = %s", st.enqueued.Payload)
+	}
+	if payload.Username != "Erik" || payload.TimeClass != "blitz" {
+		t.Errorf("payload = %+v", payload)
+	}
+}
+
+func TestAnalyzeRejectsInvalidTimeClass(t *testing.T) {
+	st := &fakeStore{}
+	rec := doRequest(t, apiServer(st), http.MethodPost, "/api/v1/players/Erik/analyze?time_class=classical")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if st.enqueued != nil {
+		t.Fatal("invalid class was enqueued")
+	}
+	if got := decodeError(t, rec).Code; got != "invalid_time_class" {
+		t.Errorf("code = %q", got)
 	}
 }
 

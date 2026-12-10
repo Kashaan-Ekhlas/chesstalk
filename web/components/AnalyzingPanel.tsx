@@ -52,51 +52,58 @@ export function AnalyzingPanel({
         : 8;
 
   return (
-    <section
-      className="felt mx-auto max-w-xl overflow-hidden p-6 text-center sm:p-8"
-      aria-live="polite"
-      aria-busy="true"
-    >
-      <div className="relative mx-auto h-40 w-40 overflow-hidden rounded border-2 border-brass/70 bg-egghead/10">
-        <div className="analyzing-squares" aria-hidden="true" />
-        <div className="analyzing-knight" aria-hidden="true">
-          <PieceIcon piece="knight" size={38} />
+    <>
+      <p className="sr-only" role="status" aria-live="polite">
+        {readout}. {progress.message ?? ""}
+      </p>
+      <section
+        className="felt mx-auto max-w-xl overflow-hidden p-6 text-center sm:p-8"
+        aria-busy="true"
+      >
+        <div className="relative mx-auto h-40 w-40 overflow-hidden rounded border-2 border-brass/70 bg-egghead/10">
+          <div className="analyzing-squares" aria-hidden="true" />
+          <div className="analyzing-knight" aria-hidden="true">
+            <PieceIcon piece="knight" size={38} />
+          </div>
         </div>
-      </div>
 
-      <h1 className="mt-5 font-display text-2xl text-egghead">
-        Reading {username}&apos;s games
-      </h1>
-      <p className="mt-2 font-mono text-sm uppercase tracking-[0.14em] text-glaze-bright">
-        {readout}
-      </p>
+        <h1 className="mt-5 font-display text-2xl text-egghead">
+          Reading {username}&apos;s games
+        </h1>
+        <p
+          aria-hidden="true"
+          className="mt-2 font-mono text-sm uppercase tracking-[0.14em] text-egghead"
+        >
+          {readout}
+        </p>
 
-      <div
-        className="mx-auto mt-4 h-2 w-full max-w-sm overflow-hidden rounded-full bg-liquorice/60"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        aria-label="Analysis progress"
-      >
         <div
-          className="h-full rounded-full bg-glaze transition-[width] duration-500"
-          style={{ width: `${Math.max(percent, 4)}%` }}
-        />
-      </div>
+          className="mx-auto mt-4 h-2 w-full max-w-sm overflow-hidden rounded-full bg-liquorice/60"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          aria-label="Analysis progress"
+        >
+          <div
+            className="h-full rounded-full bg-glaze transition-[width] duration-500"
+            style={{ width: `${Math.max(percent, 4)}%` }}
+          />
+        </div>
 
-      <p className="mt-4 min-h-[3rem] text-egghead-dim">{TIPS[tipIndex]}</p>
-      <p className="mt-1 text-sm text-egghead-dim/80">
-        {progress.message ?? "This can take a minute on a fresh profile."}
-      </p>
+        <p className="mt-4 min-h-[3rem] text-egghead">{TIPS[tipIndex]}</p>
+        <p className="mt-1 text-sm text-egghead/90">
+          {progress.message ?? "This can take a minute on a fresh profile."}
+        </p>
 
-      <button
-        type="button"
-        onClick={onCancel}
-        className="mt-5 min-h-11 rounded-panel border-2 border-egghead/60 px-5 text-egghead hover:border-egghead"
-      >
-        Back to the club
-      </button>
-    </section>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="mt-5 min-h-11 rounded-panel border-2 border-egghead/60 px-5 text-egghead hover:border-egghead"
+        >
+          Back to the club
+        </button>
+      </section>
+    </>
   );
 }

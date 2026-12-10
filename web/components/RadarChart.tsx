@@ -135,12 +135,8 @@ export function RadarChart({
       <svg
         viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
         className="block h-auto w-full"
-        role="img"
-        aria-label={
-          mapB
-            ? "Radar comparison of both players across six axes. A data table follows."
-            : "Radar chart of six axes. A data table follows."
-        }
+        aria-hidden="true"
+        focusable="false"
       >
         {[0.2, 0.4, 0.6, 0.8, 1].map((ratio) => (
           <polygon
@@ -200,7 +196,7 @@ export function RadarChart({
                   }
                   fontSize={12}
                   fill="var(--egghead)"
-                  fillOpacity={0.65}
+                  fillOpacity={0.9}
                   fontFamily="var(--font-jetbrains), monospace"
                 >
                   n/a
@@ -249,12 +245,7 @@ export function RadarChart({
         ) : null}
 
         {seriesA.vertices.map(({ axis, x, y }) => (
-          <g
-            key={`a-${axis.axis}`}
-            tabIndex={0}
-            role="img"
-            aria-label={`${AXES.find((m) => m.key === axis.axis)?.label ?? axis.axis} ${axis.value} out of 99, ${axis.n} games`}
-          >
+          <g key={`a-${axis.axis}`}>
             <title>
               {AXES.find((m) => m.key === axis.axis)?.label ?? axis.axis}:{" "}
               {axis.value} (n={axis.n})
@@ -264,14 +255,7 @@ export function RadarChart({
         ))}
 
         {seriesB?.vertices.map(({ axis, x, y }) => (
-          <g
-            key={`b-${axis.axis}`}
-            tabIndex={0}
-            role="img"
-            aria-label={`${labelFor(nameB, "Opponent")} ${
-              AXES.find((m) => m.key === axis.axis)?.label ?? axis.axis
-            } ${axis.value} out of 99, ${axis.n} games`}
-          >
+          <g key={`b-${axis.axis}`}>
             <title>
               {AXES.find((m) => m.key === axis.axis)?.label ?? axis.axis}:{" "}
               {axis.value} (n={axis.n})
@@ -281,7 +265,7 @@ export function RadarChart({
         ))}
       </svg>
 
-      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs opacity-85 sm:grid-cols-3">
+      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-lg sm:grid-cols-3 sm:text-2xl">
         {AXES.map((meta) => {
           const axis = mapA.get(meta.key);
           return (

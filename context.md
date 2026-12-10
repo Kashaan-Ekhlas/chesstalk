@@ -359,13 +359,34 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
   (`llm_model=gemini-3.5-flash-lite`, `prompt_version=insights-v1`); live chat streamed a scoped
   answer; with the key removed chat returned `503 coach_unavailable` while analysis kept
   deterministic insights. Tagged `phase-6-complete`.
-- [ ] Phase 7 — Frontend
+- [x] Phase 7 — Frontend. Shipped the full Next.js App Router experience against the real API
+  (home, player card, radar, evidence-linked scouting report, metrics table, as-of/refresh,
+  polling progress, streaming coach drawer, compare, about, 404/error boundaries), with
+  accessibility and Lighthouse fixes. Added explicit time-class selection end to end: the player
+  page offers Bullet/Blitz/Rapid/Daily, the API accepts `time_class` on analyze/refresh/analysis/
+  compare/chat, jobs and cache/cooldown keys are class-scoped, and the worker can pin a class
+  while still auto-selecting when none is requested. Tightened the scouting-report opening to a
+  deterministic "We analysed N <class> games ... with <confidence> confidence" sentence in Go,
+  moved it to body size, enlarged the radar readout, and added a no-report explanation. Tagged
+  `phase-7-complete`.
 - [ ] Phase 8 — Hardening and demo
 - [ ] Phase 9 — Optional RabbitMQ transport (only on request)
 
 Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
+
+### 2026-12-10 — Phase 7 CodeRabbit round 1 (base `phase-6-complete`, 16 findings)
+
+All 16 findings addressed. Major: the mobile `details` menu now closes on Escape, outside
+pointer events and navigation via a small client wrapper; compare requests abort and ignore stale
+responses; the radar SVG is decorative with the accessible values in its data table instead of
+nesting focusable `role="img"` markers. Minor/trivial: reduced-motion handling for the knight/hover
+motion, visible focus rings on search inputs, coach auto-scroll only when the reader is at the
+bottom, Enter ignored during IME composition, progress announcements moved out of the busy
+region, skeleton pulse disabled under reduced motion, explicit `ReactNode`, removed duplicate
+stat text and the content-replacing article label, shared tier validation in `MiniCard`, unmount
+abort for refresh/retry, and stale refresh errors cleared on success.
 
 ### 2026-12-09 — Phase 6 CodeRabbit round 3 (base `phase-5-complete`, 5 findings)
 
@@ -629,6 +650,10 @@ Never put real secrets in this file.
 - The attack axis reads low (often 33) for very strong blitz players because the calibration
   bounds for `aggression_index` sit above typical fast-chess values. This is a calibration
   judgement, not a frontend bug; revisit in Phase 8 with a larger, time-class-aware sample.
+- A few earlier analyses stored `"insights": null` because a leftover development worker binary
+  started before the insights wiring was polling the same Postgres. The API now fills a missing
+  report with the deterministic summary on read; run only one worker per database and stop
+  obsolete local binaries when using Compose.
 
 ## Open Questions
 
@@ -642,6 +667,14 @@ Never put real secrets in this file.
 
 ## Changelog
 
+- **2026-12-10 — Phase 7 review fixes and time-class UX.** Closed the Phase 7 CodeRabbit
+  findings (mobile-menu keyboard dismissal, stale compare responses, focus indicators, radar
+  accessibility, reduced motion, coach scroll/IME handling, live-region placement, tier
+  validation, duplicate card text, unmount aborts, stale refresh errors). Added
+  Bullet/Blitz/Rapid/Daily selection on the player page with class-scoped analyze/refresh jobs,
+  cache and cooldown keys; the deterministic scouting-report opener now names the sample and
+  confidence in Go. Explained and repaired legacy null reports. Why: the card should let the
+  player choose the pool they care about without any number losing its deterministic source.
 - **2026-12-09 — Phase 7 frontend.** Shipped the full Next.js App Router experience against the
   real API: collectible player card with original SVG pieces and tier styling, accessible
   hand-rolled radar (single and compare, unavailable axes labelled `n/a`, hidden data table),

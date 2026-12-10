@@ -117,7 +117,7 @@ func run() error {
 			break
 		}
 		attempted++
-		result, err := pipeline.Analyze(ctx, candidate, nil)
+		result, err := pipeline.Analyze(ctx, candidate, "", nil)
 		if err != nil {
 			failed++
 			if attempted%10 == 0 || failed%5 == 0 {

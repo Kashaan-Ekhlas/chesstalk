@@ -11,13 +11,24 @@ import (
 // short: a queued analysis can finish seconds later.
 const negativeTTL = 30 * time.Second
 
-// AnalysisKey names one cached analysis. Versions are part of the key so a
-// scoring or extraction change cannot serve an old card from Redis.
+// AnalysisKey names one player's latest cached analysis (whatever time class
+// it covers). Use AnalysisKeyForTimeClass when a request pinned a class.
 func AnalysisKey(schema, scoring, features int, username string) string {
+	return AnalysisKeyForTimeClass(schema, scoring, features, username, "")
+}
+
+// AnalysisKeyForTimeClass names a cached analysis for one explicit time class.
+// An empty class means "latest"; the literal "all" keeps the key unambiguous.
+func AnalysisKeyForTimeClass(schema, scoring, features int, username, timeClass string) string {
+	class := strings.ToLower(strings.TrimSpace(timeClass))
+	if class == "" {
+		class = "all"
+	}
 	return "analysis:v" + strconv.Itoa(schema) +
 		":s" + strconv.Itoa(scoring) +
 		":f" + strconv.Itoa(features) +
-		":" + strings.ToLower(strings.TrimSpace(username))
+		":" + strings.ToLower(strings.TrimSpace(username)) +
+		":" + class
 }
 
 // Analyses is a read-through cache for serialised PlayerAnalysis documents.
@@ -136,4 +147,15 @@ func (c *Cooldowns) Release(ctx context.Context, key string) error {
 // RefreshKey names a player's refresh cooldown.
 func RefreshKey(username string) string {
 	return "refresh:" + strings.ToLower(strings.TrimSpace(username))
+}
+
+// RefreshKeyForTimeClass scopes a cooldown to one time class. An empty class
+// keeps the legacy per-player key used for the latest/automatic analysis.
+func RefreshKeyForTimeClass(username, timeClass string) string {
+	key := RefreshKey(username)
+	class := strings.ToLower(strings.TrimSpace(timeClass))
+	if class != "" {
+		key += ":" + class
+	}
+	return key
 }

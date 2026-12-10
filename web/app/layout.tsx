@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import Link from "next/link";
+import { MobileMenu } from "@/components/MobileMenu";
 import "./globals.css";
 
 // Fonts are bundled from the Google Fonts repository (SIL Open Font License)
@@ -74,7 +75,7 @@ export default function RootLayout({
                   placeholder="Chess.com username"
                   autoComplete="off"
                   spellCheck={false}
-                  className="h-11 w-52 rounded-l-panel border-2 border-r-0 border-brass bg-egghead px-3 text-liquorice placeholder:text-brass/70 focus:border-liquorice"
+                  className="h-11 w-40 rounded-l-panel border-2 border-r-0 border-brass bg-egghead px-3 text-liquorice placeholder:text-brass/70 focus:border-liquorice focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glaze-bright md:w-52"
                 />
                 <button
                   type="submit"
@@ -97,57 +98,7 @@ export default function RootLayout({
               </Link>
             </div>
 
-            <details className="relative sm:hidden">
-              <summary className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded border-2 border-brass px-3 text-egghead [&::-webkit-details-marker]:hidden">
-                <span aria-hidden="true" className="mr-1">
-                  ☰
-                </span>
-                Menu
-              </summary>
-              <div className="absolute right-0 z-40 mt-2 w-72 rounded-panel border-2 border-brass bg-liquorice p-3 shadow-panel">
-                <form
-                  action="/player"
-                  method="get"
-                  className="flex flex-col gap-2"
-                >
-                  <label htmlFor="mobile-username" className="sr-only">
-                    Chess.com username
-                  </label>
-                  <input
-                    id="mobile-username"
-                    name="username"
-                    required
-                    minLength={2}
-                    maxLength={25}
-                    pattern="[A-Za-z0-9_-]{2,25}"
-                    placeholder="Chess.com username"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="h-12 rounded-panel border-2 border-brass bg-egghead px-3 text-liquorice"
-                  />
-                  <button
-                    type="submit"
-                    className="h-12 rounded-panel border-2 border-liquorice bg-glaze font-semibold text-liquorice"
-                  >
-                    Analyse
-                  </button>
-                </form>
-                <div className="mt-3 flex flex-col">
-                  <Link
-                    href="/compare"
-                    className="min-h-11 border-t border-brass/40 py-2 text-egghead"
-                  >
-                    Compare
-                  </Link>
-                  <Link
-                    href="/about"
-                    className="min-h-11 border-t border-brass/40 py-2 text-egghead"
-                  >
-                    About
-                  </Link>
-                </div>
-              </div>
-            </details>
+            <MobileMenu />
           </nav>
         </header>
         <main id="main">{children}</main>

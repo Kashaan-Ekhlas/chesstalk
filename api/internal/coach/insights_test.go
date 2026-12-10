@@ -52,7 +52,6 @@ func validInsightJSON(keys ...string) string {
 		return map[string]any{"text": text, "metric_keys": []string{key}}
 	}
 	payload, _ := json.Marshal(map[string]any{
-		"summary":   "A solid blitz profile built on endgame technique.",
 		"playstyle": "Patient, then sharp when the board opens.",
 		"strengths": []map[string]any{item("You convert endgames well.", keys[0])},
 		"weaknesses": []map[string]any{
@@ -88,7 +87,7 @@ func TestTemplateInsightsWithoutClient(t *testing.T) {
 	if insights.PromptVersion != TemplatePromptVersion {
 		t.Errorf("prompt version = %q", insights.PromptVersion)
 	}
-	if !strings.Contains(insights.Summary, "OVR of 55") || !strings.Contains(insights.Summary, "200 blitz games") {
+	if insights.Summary != `We analysed 200 blitz games for the player "Erik" with medium confidence.` {
 		t.Errorf("summary = %q", insights.Summary)
 	}
 	if len(insights.Strengths) != 1 || len(insights.Weaknesses) != 1 || len(insights.TrainingTips) != 1 {
@@ -96,6 +95,22 @@ func TestTemplateInsightsWithoutClient(t *testing.T) {
 	}
 	if insights.GeneratedAt != "2026-07-01T12:00:00Z" {
 		t.Errorf("generated at = %q", insights.GeneratedAt)
+	}
+}
+
+func TestSummaryLineGroupingAndFallbacks(t *testing.T) {
+	current := testAnalysis()
+	current.Window.GamesAnalyzed = 1680
+	current.Confidence.Level = "high"
+	if got := SummaryLine(current); got != `We analysed 1,680 blitz games for the player "Erik" with high confidence.` {
+		t.Errorf("grouped summary = %q", got)
+	}
+
+	current.Window.TimeClass = ""
+	current.Confidence.Level = ""
+	current.Window.GamesAnalyzed = 1
+	if got := SummaryLine(current); got != `We analysed 1 recent games for the player "Erik" with unknown confidence.` {
+		t.Errorf("fallback summary = %q", got)
 	}
 }
 
@@ -150,10 +165,10 @@ func TestGenerateRejectsUnknownMetricAndFallsBack(t *testing.T) {
 }
 
 func TestGenerateRejectsExtraFieldsAndFairPlay(t *testing.T) {
-	payload := strings.Replace(validInsightJSON(), `"summary":`, `"extra":"x","summary":`, 1)
+	payload := strings.Replace(validInsightJSON(), `"playstyle":`, `"extra":"x","playstyle":`, 1)
 	for name, text := range map[string]string{
 		"extra field": payload,
-		"fair play":   strings.Replace(validInsightJSON(), "A solid blitz", "You should not cheat. A solid blitz", 1),
+		"fair play":   strings.Replace(validInsightJSON(), "Patient, then sharp", "You should not cheat. Patient, then sharp", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
@@ -175,17 +190,17 @@ func TestGenerateRejectsInventedNumbers(t *testing.T) {
 		"invented decimal": "Your endgame conversion is 0.91.",
 		"derived percent":  "You convert 72% of your endgames.",
 	}
-	for name, summary := range cases {
+	for name, injected := range cases {
 		t.Run(name, func(t *testing.T) {
 			payload := strings.Replace(validInsightJSON(),
-				"A solid blitz profile built on endgame technique.", summary, 1)
+				"Patient, then sharp when the board opens.", injected, 1)
 			fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
 				return llm.Response{Text: payload, Model: "m"}, nil
 			}}
 			service := NewService(fake, "m", nil, nil, nil)
 			insights := service.Generate(context.Background(), testAnalysis())
 			if insights.AIGenerated {
-				t.Errorf("invented number was accepted: %q", summary)
+				t.Errorf("invented number was accepted: %q", injected)
 			}
 		})
 	}
@@ -196,7 +211,7 @@ func TestGenerateRejectsDigitsFromUsername(t *testing.T) {
 	current.Player.Username = "erik2200"
 	current.Player.DisplayUsername = "erik2200"
 	payload := strings.Replace(validInsightJSON(),
-		"A solid blitz profile built on endgame technique.",
+		"Patient, then sharp when the board opens.",
 		"Your rating is 2200.", 1)
 	fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
 		return llm.Response{Text: payload, Model: "m"}, nil
@@ -210,7 +225,7 @@ func TestGenerateRejectsDigitsFromUsername(t *testing.T) {
 
 func TestGenerateAcceptsRoundedRealNumbers(t *testing.T) {
 	payload := strings.Replace(validInsightJSON(),
-		"A solid blitz profile built on endgame technique.",
+		"Patient, then sharp when the board opens.",
 		"1. Over 200 blitz games your endgame conversion is 0.72.", 1)
 	fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
 		return llm.Response{Text: payload, Model: "m"}, nil
@@ -394,7 +409,6 @@ func TestMaterialChange(t *testing.T) {
 
 func TestParseInsightsRejectsTooManyItems(t *testing.T) {
 	payload := map[string]any{
-		"summary":       "s",
 		"playstyle":     "p",
 		"strengths":     []any{},
 		"weaknesses":    []any{},

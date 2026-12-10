@@ -22,6 +22,14 @@
 
 html {
   scroll-behavior: smooth;
+  /* Keep the page scrollable without painting a persistent scrollbar at the
+     window edge. Inner panels (chat, tables) keep their own scrollbars. */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html::-webkit-scrollbar {
+  display: none;
 }
 
 body {
@@ -345,5 +353,14 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .mini-card:hover,
+  .mini-card:focus-visible {
+    transform: none;
+  }
+
+  .analyzing-knight {
+    animation: none;
   }
 }
