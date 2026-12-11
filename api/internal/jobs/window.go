@@ -37,8 +37,9 @@ func eligibleGame(game *chesscom.Game) bool {
 	return isTimeClass(game.TimeClass)
 }
 
-// filterGames keeps only rated standard-chess games with a replayable PGN,
-// de-duplicates by URL and truncates to the newest maxGames entries.
+// filterGames keeps only rated standard-chess games with a replayable PGN and
+// de-duplicates by URL. A non-positive maxGames keeps every eligible game; a
+// positive cap truncates to the newest entries.
 func filterGames(games []chesscom.Game, maxGames int) []chesscom.Game {
 	out := make([]chesscom.Game, 0, len(games))
 	seen := make(map[string]bool, len(games))

@@ -180,6 +180,19 @@ func TestSanitizePlaystyleRemovesRepeatedConfidenceAndLegacyDisclaimer(t *testin
 	if !strings.Contains(got, "The card leans toward Knight.") {
 		t.Errorf("unrelated prose was removed: %q", got)
 	}
+
+	// A decimal point is not a sentence boundary. The whole confidence sentence
+	// is dropped rather than leaving a "72." fragment behind.
+	decimal := SanitizePlaystyle(
+		"With medium confidence, your endgame conversion is 0.72. Patient, then sharp.",
+		"medium",
+	)
+	if strings.Contains(decimal, "72.") && !strings.Contains(decimal, "0.72") {
+		t.Errorf("decimal was split: %q", decimal)
+	}
+	if decimal != "Patient, then sharp." {
+		t.Errorf("decimal sentence = %q", decimal)
+	}
 }
 
 func TestGenerateStripsRestatedConfidence(t *testing.T) {

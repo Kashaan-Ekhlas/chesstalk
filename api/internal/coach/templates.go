@@ -11,18 +11,56 @@ import (
 
 const legacyTemplatePlaystyle = "Every sentence here is generated from the same deterministic metrics as the card, not from extra scouting."
 
-// confidenceSentence matches a sentence that restates the confidence level.
+// confidenceRestatement matches a sentence that restates the confidence level.
 // The deterministic opening already names it, so repeating it reads as a bug.
-var confidenceSentence = regexp.MustCompile(`(?i)[^.!?]*(?:\bconfidence(?:\s+level)?\s+(?:is|was)\s+(?:low|medium|high|unknown)\b|\b(?:low|medium|high|unknown)\s+confidence\b)[^.!?]*[.!?]?`)
+var confidenceRestatement = regexp.MustCompile(`(?i)\bconfidence(?:\s+level)?\s+(?:is|was)\s+(?:low|medium|high|unknown)\b|\b(?:low|medium|high|unknown)\s+confidence\b`)
 
 // SanitizePlaystyle removes the old template disclaimer and any sentence that
 // repeats the confidence level already stated by the summary.
 func SanitizePlaystyle(text, confidence string) string {
 	text = strings.ReplaceAll(text, legacyTemplatePlaystyle, " ")
 	if strings.TrimSpace(confidence) != "" {
-		text = confidenceSentence.ReplaceAllString(text, " ")
+		sentences := splitSentences(text)
+		kept := sentences[:0]
+		for _, sentence := range sentences {
+			if confidenceRestatement.MatchString(sentence) {
+				continue
+			}
+			kept = append(kept, sentence)
+		}
+		text = strings.Join(kept, " ")
 	}
 	return strings.TrimSpace(strings.Join(strings.Fields(text), " "))
+}
+
+// splitSentences splits on terminal punctuation followed by whitespace or the
+// end of the text, so a decimal such as 0.72 is never mistaken for a boundary.
+func splitSentences(text string) []string {
+	var sentences []string
+	start := 0
+	for i := range len(text) {
+		switch text[i] {
+		case '.', '!', '?':
+			if text[i] == '.' && i > start && i+1 < len(text) &&
+				isASCIIDigit(text[i-1]) && isASCIIDigit(text[i+1]) {
+				continue
+			}
+			end := i + 1
+			if end == len(text) || text[end] == ' ' || text[end] == '\n' ||
+				text[end] == '\t' || text[end] == '\r' {
+				sentences = append(sentences, strings.TrimSpace(text[start:end]))
+				start = end
+			}
+		}
+	}
+	if start < len(text) {
+		sentences = append(sentences, strings.TrimSpace(text[start:]))
+	}
+	return sentences
+}
+
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
 }
 
 // TemplateInsights builds deterministic prose from the card alone. It is used

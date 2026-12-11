@@ -376,6 +376,16 @@ Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
 
+### 2026-12-11 — Phase 7 CodeRabbit round 3 (base `19c0ebe`, 2 findings)
+
+- **Minor — the confidence-sanitising regex could split a decimal.** Accepted and fixed: sentence
+  splitting now only treats terminal punctuation followed by whitespace (or end of text) as a
+  boundary, so `0.72` stays intact and a confidence sentence is removed whole. Added a regression
+  test.
+- **Major question — does `filterGames(games, 0)` discard everything?** Refuted: the helper's cap
+  is explicitly "non-positive means unlimited"; the per-class test with `AnalysisMaxGames=1`
+  retains the requested bullet game.
+
 ### 2026-12-11 — Phase 7 CodeRabbit round 2 (base `phase-7-complete`, 8 findings)
 
 - **Major question — does an explicit class survive the job?** Confirmed: `AnalyzePayload.TimeClass`
