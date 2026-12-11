@@ -252,8 +252,8 @@ export default function AboutPage() {
             <li>
               A card covers one time class: bullet, blitz, rapid or daily. When
               you do not pick a class, the engine chooses the class with the
-              most recent games. An explicitly requested class is read even if
-              another class is busier.
+              most games in the fetched window. An explicitly requested class is
+              read even if another class is busier.
             </li>
             <li>
               The engine walks monthly archives from newest to oldest, then caps
@@ -344,7 +344,7 @@ export default function AboutPage() {
             score. The weighted average is multiplied by 99 and rounded.
           </p>
           <p className="mt-2">
-            Every component has a minimum sample size, between 5 and 15 games.
+            Every component has a minimum sample size, between 2 and 15 games.
             Below that minimum the component is skipped and the remaining
             weights are renormalised. If no component on an axis has enough
             data, the axis is shown as <em>n/a</em>, never plotted as zero.

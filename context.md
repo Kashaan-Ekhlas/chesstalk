@@ -375,6 +375,12 @@ Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
 
+### 2026-12-11 — CodeRabbit round 4 (content pass, 1 finding)
+
+- **Major question — are Redis checksums present in `go.sum`?** Refuted: `go.sum` carries
+  `go-redis/v9 v9.24.1`, `go.uber.org/atomic v1.12.0`, `xxh3 v1.1.0`, `cpuid v2.4.0` and
+  `x/sys v0.50.0` checksums. `go mod verify` and `go vet ./...` pass with `-mod=readonly`.
+
 ### 2026-12-11 — CI API repair
 
 - **Root cause of the failing API job.** `govulncheck@v1.1.3` pins `x/tools@v0.23.0`, whose
