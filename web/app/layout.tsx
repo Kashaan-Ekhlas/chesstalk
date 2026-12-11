@@ -115,13 +115,12 @@ export default function RootLayout({
               . Not affiliated with Chess.com.
             </p>
             <p>
-              Scores are heuristics for insight and fun, not an official rating
-              or a judgement about a person.{" "}
+              Want to know what each metric means?{" "}
               <Link
                 href="/about"
                 className="underline decoration-glaze underline-offset-4 hover:text-egghead"
               >
-                How the card works
+                Read how the card is built
               </Link>
               .
             </p>

@@ -3,7 +3,6 @@ interface SearchFormProps {
   id?: string;
   label?: string;
   buttonLabel?: string;
-  compact?: boolean;
 }
 
 export function SearchForm({
@@ -11,27 +10,17 @@ export function SearchForm({
   id = "username",
   label = "Chess.com username",
   buttonLabel = "Analyse",
-  compact = false,
 }: SearchFormProps) {
   return (
     <form
       action="/player"
       method="get"
-      className={`flex flex-col gap-3 ${compact ? "sm:flex-row" : "sm:flex-row"}`}
+      className="flex flex-col gap-3 sm:flex-row"
     >
       <div className="flex-1">
-        {!compact ? (
-          <label
-            htmlFor={id}
-            className="mb-1.5 block font-display text-sm tracking-wide text-egghead"
-          >
-            {label}
-          </label>
-        ) : (
-          <label htmlFor={id} className="sr-only">
-            {label}
-          </label>
-        )}
+        <label htmlFor={id} className="sr-only">
+          {label}
+        </label>
         <input
           id={id}
           name="username"
@@ -49,7 +38,7 @@ export function SearchForm({
           className="h-14 w-full rounded-panel border-2 border-brass bg-egghead px-4 text-liquorice outline-none placeholder:text-brass/75"
         />
       </div>
-      <div className={compact ? "sm:pt-0" : "sm:pt-[1.85rem]"}>
+      <div>
         <button
           type="submit"
           className="h-14 w-full rounded-panel border-2 border-liquorice bg-glaze px-7 font-semibold text-liquorice shadow-key transition active:translate-y-[3px] active:shadow-none sm:w-auto"

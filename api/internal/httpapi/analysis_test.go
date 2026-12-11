@@ -186,7 +186,7 @@ func TestRepairAnalysisBodyRewritesOldReport(t *testing.T) {
 	if err := json.Unmarshal(repairedBody, &repaired); err != nil {
 		t.Fatalf("repaired body = %s", repairedBody)
 	}
-	want := `We analysed 200 blitz games for the player "Erik" with medium confidence.`
+	want := `We analysed 200 of your blitz games and built this card with medium confidence.`
 	if repaired.Insights == nil || repaired.Insights.Summary != want {
 		t.Errorf("summary = %+v", repaired.Insights)
 	}

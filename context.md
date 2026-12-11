@@ -366,15 +366,25 @@ sampling from leaderboards, titled lists and country player lists. 5076 candidat
   page offers Bullet/Blitz/Rapid/Daily, the API accepts `time_class` on analyze/refresh/analysis/
   compare/chat, jobs and cache/cooldown keys are class-scoped, and the worker can pin a class
   while still auto-selecting when none is requested. Tightened the scouting-report opening to a
-  deterministic "We analysed N <class> games ... with <confidence> confidence" sentence in Go,
-  moved it to body size, enlarged the radar readout, and added a no-report explanation. Tagged
-  `phase-7-complete`.
+  deterministic "We analysed N of your <class> games ..." sentence in Go, moved it to body size,
+  enlarged the radar readout, and added a no-report explanation. Tagged `phase-7-complete`.
 - [ ] Phase 8 — Hardening and demo
 - [ ] Phase 9 — Optional RabbitMQ transport (only on request)
 
 Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
+
+### 2026-12-11 — CI API repair
+
+- **Root cause of the failing API job.** `govulncheck@v1.1.3` pins `x/tools@v0.23.0`, whose
+  compile-time `token.FileSet` size assertion fails under Go 1.26 (`invalid array length
+  -delta * delta`). The job failed while installing tooling, before any test ran. Bumped
+  `govulncheck` to `v1.11.0`, which uses current `x/tools`.
+- **Standard-library and dependency findings.** With tooling installing, `govulncheck` exposed
+  standard-library advisories fixed after Go 1.26.0 and `GO-2025-3540` in `go-redis` v9.7.0.
+  CI now installs Go `1.26.12`, and `github.com/redis/go-redis/v9` is v9.24.1. The scan is clean
+  with no called vulnerabilities.
 
 ### 2026-12-11 — Phase 7 CodeRabbit round 3 (base `19c0ebe`, 2 findings)
 
@@ -711,6 +721,21 @@ Never put real secrets in this file.
 
 ## Changelog
 
+- **2026-12-11 — Content pass, full engine docs and CI repair.** Matched the deterministic opener
+  to the second-person style of the playstyle paragraph ("We analysed 81 of your bullet games and
+  built this card with medium confidence."), removed the visible "Chess.com username" label above
+  the search (the placeholder and screen-reader label remain), removed the heuristic line near the
+  search and the duplicate confidence line on the card, and removed the "AI-generated, may be
+  imperfect" badge from the scouting report. Evidence chips now read "Mate win share: 0.174";
+  the sample size stays in the tooltip and the metrics table. The how-it-works coach copy now says
+  "a coach who'll help you out", the footer asks "Want to know what each metric means?", and the
+  About page documents the full engine: sample selection, fact extraction, every metric, axis
+  weights and shrinkage, ATK/DEF/MNT/OVR formulas, tiers, archetypes, insight rules and the coach
+  boundary. The card name plate now shows up to 20 characters without shrinking its font. On the
+  CI side, bumped `govulncheck` to v1.11.0, pinned Go 1.26.12 and upgraded `go-redis` to v9.24.1 so
+  the API job installs and its vulnerability scan passes.
+  Why: the report should read in one voice, the engine should be explainable to a curious player,
+  and the API job should fail on real defects rather than an obsolete toolchain.
 - **2026-12-11 — Scouting-report polish and refresh pinning.** Removed the model/prompt footer and
   the old deterministic-disclaimer sentence, matched the two opening paragraphs to body size, and
   stopped the LLM or stored reports from repeating the confidence already stated by the summary.

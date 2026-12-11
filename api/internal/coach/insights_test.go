@@ -87,7 +87,7 @@ func TestTemplateInsightsWithoutClient(t *testing.T) {
 	if insights.PromptVersion != TemplatePromptVersion {
 		t.Errorf("prompt version = %q", insights.PromptVersion)
 	}
-	if insights.Summary != `We analysed 200 blitz games for the player "Erik" with medium confidence.` {
+	if insights.Summary != `We analysed 200 of your blitz games and built this card with medium confidence.` {
 		t.Errorf("summary = %q", insights.Summary)
 	}
 	if strings.Contains(insights.Playstyle, "deterministic metrics") {
@@ -105,14 +105,14 @@ func TestSummaryLineGroupingAndFallbacks(t *testing.T) {
 	current := testAnalysis()
 	current.Window.GamesAnalyzed = 1680
 	current.Confidence.Level = "high"
-	if got := SummaryLine(current); got != `We analysed 1,680 blitz games for the player "Erik" with high confidence.` {
+	if got := SummaryLine(current); got != `We analysed 1,680 of your blitz games and built this card with high confidence.` {
 		t.Errorf("grouped summary = %q", got)
 	}
 
 	current.Window.TimeClass = ""
 	current.Confidence.Level = ""
 	current.Window.GamesAnalyzed = 1
-	if got := SummaryLine(current); got != `We analysed 1 recent games for the player "Erik" with unknown confidence.` {
+	if got := SummaryLine(current); got != `We analysed 1 of your recent games and built this card with unknown confidence.` {
 		t.Errorf("fallback summary = %q", got)
 	}
 }

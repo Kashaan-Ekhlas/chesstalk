@@ -26,6 +26,11 @@ All responses are JSON. Errors use the envelope
 read the newest card regardless of class; the worker then auto-selects the configured default or
 the busiest class.
 
+The scouting report's opening sentence is generated deterministically in Go from the analysed
+sample and confidence. Its `summary`, `playstyle`, `strengths`, `weaknesses` and `training_tips`
+fields are unchanged. Each `metric_keys` entry points at an entry in `metrics`, where `n` carries
+the sample size used by the engine; the UI does not repeat `n` beside the prose evidence.
+
 ### Coach SSE events
 
 The response is `text/event-stream` with a short comment first, then:

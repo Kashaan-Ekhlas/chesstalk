@@ -17,5 +17,15 @@ describe("InsightsPanel", () => {
 
     expect(screen.queryByText(/gemini/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/insights-v/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ai-generated/i)).not.toBeInTheDocument();
+  });
+
+  it("renders evidence as a plain label and value", () => {
+    render(<InsightsPanel analysis={analysisFixture()} />);
+
+    const chip = screen.getAllByRole("link", { name: /aggression index/i })[0]!;
+    expect(chip).toHaveTextContent(/aggression index:\s*2\.566/i);
+    expect(chip).not.toHaveTextContent(/n=/i);
+    expect(chip).not.toHaveTextContent("◆");
   });
 });

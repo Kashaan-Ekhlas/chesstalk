@@ -89,7 +89,6 @@ func TemplateInsights(current analysis.PlayerAnalysis, generatedAt time.Time) an
 // report. It is computed in Go so the confidence wording and sample size are
 // always consistent with the card, whatever the LLM writes.
 func SummaryLine(current analysis.PlayerAnalysis) string {
-	display := displayName(current)
 	class := strings.ToLower(strings.TrimSpace(current.Window.TimeClass))
 	if class == "" {
 		class = "recent"
@@ -99,8 +98,8 @@ func SummaryLine(current analysis.PlayerAnalysis) string {
 		confidence = "unknown"
 	}
 	return fmt.Sprintf(
-		"We analysed %s %s games for the player %q with %s confidence.",
-		formatCount(current.Window.GamesAnalyzed), class, display, confidence,
+		"We analysed %s of your %s games and built this card with %s confidence.",
+		formatCount(current.Window.GamesAnalyzed), class, confidence,
 	)
 }
 
@@ -170,17 +169,6 @@ func trainingTip(weakness analysis.Insight) analysis.InsightItem {
 		return analysis.InsightItem{Text: tip, MetricKeys: []string{}}
 	}
 	return analysis.InsightItem{Text: tip, MetricKeys: keys}
-}
-
-func displayName(current analysis.PlayerAnalysis) string {
-	display := strings.TrimSpace(current.Player.DisplayUsername)
-	if display == "" {
-		display = strings.TrimSpace(current.Player.Username)
-	}
-	if display == "" {
-		display = "This player"
-	}
-	return display
 }
 
 func humaniseKey(key string) string {

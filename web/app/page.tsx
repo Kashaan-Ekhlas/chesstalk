@@ -14,7 +14,7 @@ const STEPS = [
   },
   {
     title: "Collect",
-    body: "You get a card, a six-axis radar, plain-language strengths and a coach who stays inside the numbers.",
+    body: "You get a card, a six-axis radar, plain-language strengths and a coach who'll help you out.",
   },
 ];
 
@@ -43,7 +43,7 @@ export default function HomePage() {
             <SearchForm buttonLabel="Build my card" />
           </div>
           <p className="mt-3 text-sm text-egghead-dim">
-            No login. Public data only. Scores are heuristics for insight and fun.
+            No login. Public data only.
           </p>
         </div>
       </section>

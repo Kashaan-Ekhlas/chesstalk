@@ -13,19 +13,19 @@ function EvidenceChip({
   return (
     <a
       href={`#metric-${metricKey}`}
-      className="inline-flex items-center gap-1 rounded border border-brass/60 bg-white/35 px-1.5 py-0.5 font-mono text-[0.66rem] text-liquorice/85 no-underline hover:border-liquorice hover:text-liquorice"
+      className="inline-flex items-center rounded border border-brass/60 bg-white/35 px-1.5 py-0.5 font-mono text-[0.66rem] text-liquorice/85 no-underline hover:border-liquorice hover:text-liquorice"
       title={
         metric
           ? `${metricLabel(metricKey)}: ${formatMetricValue(metric.value)} from ${metric.n} games`
           : metricLabel(metricKey)
       }
     >
-      <span aria-hidden="true">◆</span>
       {metricLabel(metricKey)}
       {metric ? (
-        <span className="font-semibold">{formatMetricValue(metric.value)}</span>
+        <span className="font-semibold">
+          : {formatMetricValue(metric.value)}
+        </span>
       ) : null}
-      {metric ? <span className="opacity-80">n={metric.n}</span> : null}
     </a>
   );
 }
@@ -89,19 +89,12 @@ export function InsightsPanel({ analysis }: { analysis: PlayerAnalysis }) {
       aria-labelledby="insights-heading"
       className="panel p-5 sm:p-6"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2
-          id="insights-heading"
-          className="font-display text-2xl tracking-wide text-liquorice"
-        >
-          The scouting report
-        </h2>
-        <span className="rounded border border-brass/60 px-2 py-0.5 font-mono text-[0.68rem] uppercase tracking-wide text-brass">
-          {insights.ai_generated
-            ? "AI-generated, may be imperfect"
-            : "Generated from stats"}
-        </span>
-      </div>
+      <h2
+        id="insights-heading"
+        className="font-display text-2xl tracking-wide text-liquorice"
+      >
+        The scouting report
+      </h2>
 
       <p className="mt-4 max-w-prose text-base leading-relaxed">{insights.summary}</p>
       <p className="mt-2 max-w-prose text-base leading-relaxed text-liquorice/85">

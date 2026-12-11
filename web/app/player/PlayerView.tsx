@@ -277,13 +277,13 @@ export function PlayerView() {
               <PieceIcon piece={archetype.piece} size={20} />
               Ask the Coach
             </button>
-            <p className="text-center text-sm text-egghead-dim">
-              {analysisData.card.provisional
-                ? analysisData.confidence.level === "low"
+            {analysisData.card.provisional ? (
+              <p className="text-center text-sm text-egghead-dim">
+                {analysisData.confidence.level === "low"
                   ? "Provisional read: treat this small sample as a hint, not a verdict."
-                  : "Provisional read: no single axis dominates, so the archetype is a guess. The numbers still hold."
-                : "Scores are heuristics for insight and fun."}
-            </p>
+                  : "Provisional read: no single axis dominates, so the archetype is a guess. The numbers still hold."}
+              </p>
+            ) : null}
             <p className="text-center text-sm">
               <a
                 href={analysisData.player.profile_url}
