@@ -93,20 +93,13 @@ function TimeClassPicker({
                 : `Analyse ${item.key} games`
             }
             onClick={() => onSelect(item.key)}
-            className={`inline-flex min-h-9 items-center gap-2 rounded border px-3 text-sm transition ${
+            className={`inline-flex min-h-9 items-center rounded border px-3 text-sm transition ${
               selected
                 ? "border-glaze bg-glaze font-semibold text-liquorice"
                 : "border-brass/60 text-egghead hover:border-glaze disabled:cursor-not-allowed disabled:border-brass/30 disabled:text-egghead-dim/60"
             }`}
           >
             {item.label}
-            {count > 0 ? (
-              <span
-                className={`font-mono text-[0.68rem] ${selected ? "text-liquorice/80" : "text-egghead-dim"}`}
-              >
-                {formatCount(count)}
-              </span>
-            ) : null}
           </button>
         );
       })}
@@ -136,12 +129,13 @@ export function PlayerView() {
   const closeCoach = useCallback(() => setCoachOpen(false), []);
   const selectTimeClass = useCallback(
     (next: string) => {
-      if (next === analysis?.window.time_class) return;
+      // Always write the class into the URL, even when it is already the
+      // visible card. That pins refresh and chat to the class on screen.
       const query = new URLSearchParams({ username });
       query.set("time_class", next);
       router.push(`/player?${query.toString()}`);
     },
-    [analysis?.window.time_class, router, username],
+    [router, username],
   );
 
   if (!username) {

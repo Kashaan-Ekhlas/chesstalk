@@ -90,14 +90,14 @@ export function usePlayerAnalysis(username: string, timeClass = "") {
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const poll = useCallback(
-    async (job: Job, signal: AbortSignal): Promise<PlayerAnalysis> => {
+    async (job: Job, signal: AbortSignal, classPinned: string): Promise<PlayerAnalysis> => {
       let current = job;
       const started = Date.now();
       // A cold profile can take a few minutes; this is a backstop, not a
       // typical wait.
       while (Date.now() - started < 15 * 60 * 1000) {
         if (current.status === "succeeded") {
-          const analysis = await getAnalysis(username, timeClass, signal);
+          const analysis = await getAnalysis(username, classPinned, signal);
           if (!analysis) {
             throw new ApiError(404, {
               code: "analysis_not_found",
@@ -119,7 +119,7 @@ export function usePlayerAnalysis(username: string, timeClass = "") {
       }
       throw new Error("The analysis is taking longer than expected. Try again.");
     },
-    [username, timeClass],
+    [username],
   );
 
   const run = useCallback(
@@ -145,7 +145,7 @@ export function usePlayerAnalysis(username: string, timeClass = "") {
           phase: "analyzing",
           job: started.job,
         });
-        const analysis = await poll(started.job, signal);
+        const analysis = await poll(started.job, signal, timeClass);
         if (signal.aborted) return;
         setState({ ...INITIAL, phase: "ready", analysis });
       } catch (error) {
@@ -186,8 +186,14 @@ export function usePlayerAnalysis(username: string, timeClass = "") {
     void run(controller.signal);
   }, [run]);
 
+  const visibleClass = state.analysis?.window.time_class ?? "";
+
   const doRefresh = useCallback(async () => {
     if (!username) return;
+    // A page opened without an explicit class still shows one card. Pin the
+    // refresh and its poll to that card's class so the automatic selector
+    // cannot swap the reader to a different pool mid-refresh.
+    const classPinned = timeClass || visibleClass;
     const controller = new AbortController();
     abortRef.current?.abort();
     abortRef.current = controller;
@@ -197,7 +203,7 @@ export function usePlayerAnalysis(username: string, timeClass = "") {
       notice: null,
     }));
     try {
-      const result = await refresh(username, timeClass, controller.signal);
+      const result = await refresh(username, classPinned, controller.signal);
       if (result.kind === "up_to_date") {
         setState((previous) => ({
           ...previous,
@@ -208,7 +214,7 @@ export function usePlayerAnalysis(username: string, timeClass = "") {
         }));
         return;
       }
-      const analysis = await poll(result.job, controller.signal);
+      const analysis = await poll(result.job, controller.signal, classPinned);
       setState({
         ...INITIAL,
         phase: "ready",
@@ -226,7 +232,7 @@ export function usePlayerAnalysis(username: string, timeClass = "") {
         phase: previous.analysis ? "ready" : "error",
       }));
     }
-  }, [poll, username, timeClass]);
+  }, [poll, username, timeClass, visibleClass]);
 
   return { ...state, retry, refresh: doRefresh };
 }

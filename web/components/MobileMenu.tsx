@@ -63,11 +63,11 @@ export function MobileMenu() {
             required
             minLength={2}
             maxLength={25}
-            pattern="[A-Za-z0-9_-]{2,25}"
+            pattern="(?:[A-Za-z0-9_]|-){2,25}"
             placeholder="Chess.com username"
             autoComplete="off"
             spellCheck={false}
-            className="h-12 rounded-panel border-2 border-brass bg-egghead px-3 text-liquorice focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glaze-bright"
+            className="h-12 rounded-panel border-2 border-brass bg-egghead px-3 text-liquorice outline-none"
           />
           <button
             type="submit"

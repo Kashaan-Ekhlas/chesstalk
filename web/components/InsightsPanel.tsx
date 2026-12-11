@@ -25,7 +25,7 @@ function EvidenceChip({
       {metric ? (
         <span className="font-semibold">{formatMetricValue(metric.value)}</span>
       ) : null}
-      {metric ? <span className="opacity-70">n={metric.n}</span> : null}
+      {metric ? <span className="opacity-80">n={metric.n}</span> : null}
     </a>
   );
 }
@@ -104,7 +104,7 @@ export function InsightsPanel({ analysis }: { analysis: PlayerAnalysis }) {
       </div>
 
       <p className="mt-4 max-w-prose text-base leading-relaxed">{insights.summary}</p>
-      <p className="mt-2 max-w-prose text-[0.95rem] leading-relaxed text-liquorice/85">
+      <p className="mt-2 max-w-prose text-base leading-relaxed text-liquorice/85">
         {insights.playstyle}
       </p>
 
@@ -128,12 +128,6 @@ export function InsightsPanel({ analysis }: { analysis: PlayerAnalysis }) {
         />
       </div>
 
-      {insights.ai_generated && insights.model ? (
-        <p className="mt-5 border-t border-brass/40 pt-3 font-mono text-[0.68rem] text-brass">
-          Model {insights.model}
-          {insights.prompt_version ? ` · ${insights.prompt_version}` : ""}
-        </p>
-      ) : null}
     </section>
   );
 }

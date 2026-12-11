@@ -23,6 +23,20 @@ func isTimeClass(class string) bool {
 	return false
 }
 
+// eligibleGame reports whether a game can become an analysis fact.
+func eligibleGame(game *chesscom.Game) bool {
+	if !strings.EqualFold(strings.TrimSpace(game.Rules), "chess") {
+		return false
+	}
+	if game.Rated != nil && !*game.Rated {
+		return false
+	}
+	if strings.TrimSpace(game.PGN) == "" {
+		return false
+	}
+	return isTimeClass(game.TimeClass)
+}
+
 // filterGames keeps only rated standard-chess games with a replayable PGN,
 // de-duplicates by URL and truncates to the newest maxGames entries.
 func filterGames(games []chesscom.Game, maxGames int) []chesscom.Game {
@@ -30,16 +44,7 @@ func filterGames(games []chesscom.Game, maxGames int) []chesscom.Game {
 	seen := make(map[string]bool, len(games))
 	for i := range games {
 		game := games[i]
-		if !strings.EqualFold(strings.TrimSpace(game.Rules), "chess") {
-			continue
-		}
-		if game.Rated != nil && !*game.Rated {
-			continue
-		}
-		if strings.TrimSpace(game.PGN) == "" {
-			continue
-		}
-		if !isTimeClass(game.TimeClass) {
+		if !eligibleGame(&game) {
 			continue
 		}
 		if seen[game.URL] {

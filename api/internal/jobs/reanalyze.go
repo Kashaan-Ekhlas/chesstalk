@@ -141,6 +141,9 @@ const (
 	outcomeRescored
 )
 
+// reanalyzePlayer rescales the newest card only. Other time classes repair on
+// demand: a class-scoped read with an old version misses, and the normal
+// analyze path then regenerates that class.
 func (r *Reanalyzer) reanalyzePlayer(ctx context.Context, player store.Player, opts ReanalyzeOptions) (reanalyzeOutcome, error) {
 	latest, err := r.repo.LatestAnalysis(ctx, player.ID)
 	if err != nil {

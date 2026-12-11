@@ -108,7 +108,7 @@ func (s *Server) loadAnalysis(ctx context.Context, username, timeClass string) (
 		if err != nil {
 			s.log.WarnContext(ctx, "read analysis cache", slog.Any("error", err))
 		} else if ok {
-			return body, nil
+			return repairAnalysisBody(body, time.Time{}), nil
 		}
 		missing, err := s.cache.Missing(ctx, key)
 		if err != nil {
@@ -165,30 +165,7 @@ func (s *Server) loadAnalysisFromStore(ctx context.Context, key, lower, timeClas
 		return nil, errAnalysisNotFound
 	}
 
-	body := record.Result
-	// Older rows written before insights were persisted (or by an older
-	// worker) can carry `"insights": null`, and older generated reports opened
-	// with a greeting. Build or refresh the deterministic opening sentence on
-	// read so every card has the same scouting-report statement without
-	// inventing numbers or paying for an LLM call.
-	var doc analysis.PlayerAnalysis
-	if err := json.Unmarshal(body, &doc); err == nil {
-		summary := coach.SummaryLine(doc)
-		changed := false
-		if doc.Insights == nil {
-			fallback := coach.TemplateInsights(doc, record.AsOf)
-			doc.Insights = &fallback
-			changed = true
-		} else if doc.Insights.Summary != summary {
-			doc.Insights.Summary = summary
-			changed = true
-		}
-		if changed {
-			if repaired, err := json.Marshal(doc); err == nil {
-				body = repaired
-			}
-		}
-	}
+	body := repairAnalysisBody(record.Result, record.AsOf)
 	if s.cache != nil {
 		// A conditional fill cannot clobber a card the worker published while
 		// this request was reading Postgres.
@@ -197,6 +174,50 @@ func (s *Server) loadAnalysisFromStore(ctx context.Context, key, lower, timeClas
 		}
 	}
 	return body, nil
+}
+
+// repairAnalysisBody upgrades older documents on read: a missing report is
+// filled from the deterministic template, the opening sentence is replaced by
+// the current summary, and a playstyle that merely repeats the confidence is
+// cleaned up. It only rewrites the JSON when something actually changed.
+func repairAnalysisBody(body []byte, asOf time.Time) []byte {
+	var doc analysis.PlayerAnalysis
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return body
+	}
+	if asOf.IsZero() {
+		if parsed, err := time.Parse(time.RFC3339, doc.AsOf); err == nil {
+			asOf = parsed
+		}
+	}
+	summary := coach.SummaryLine(doc)
+	changed := false
+	if doc.Insights == nil {
+		fallback := coach.TemplateInsights(doc, asOf)
+		doc.Insights = &fallback
+		changed = true
+	} else if doc.Insights.Summary != summary {
+		doc.Insights.Summary = summary
+		changed = true
+	}
+	if doc.Insights != nil {
+		playstyle := coach.SanitizePlaystyle(doc.Insights.Playstyle, doc.Confidence.Level)
+		if playstyle == "" {
+			playstyle = coach.TemplateInsights(doc, asOf).Playstyle
+		}
+		if playstyle != doc.Insights.Playstyle {
+			doc.Insights.Playstyle = playstyle
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	repaired, err := json.Marshal(doc)
+	if err != nil {
+		return body
+	}
+	return repaired
 }
 
 func (s *Server) markAnalysisMissing(ctx context.Context, key string) {

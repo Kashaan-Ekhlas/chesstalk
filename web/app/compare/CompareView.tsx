@@ -154,10 +154,10 @@ export function CompareView() {
             required
             maxLength={25}
             minLength={2}
-            pattern="[A-Za-z0-9_-]{2,25}"
+            pattern="(?:[A-Za-z0-9_]|-){2,25}"
             autoComplete="off"
             spellCheck={false}
-            className="h-12 w-full rounded-panel border-2 border-brass bg-white/60 px-3 text-liquorice focus:border-liquorice"
+            className="h-12 w-full rounded-panel border-2 border-brass bg-white/60 px-3 text-liquorice outline-none"
           />
         </div>
         <div>
@@ -171,10 +171,10 @@ export function CompareView() {
             required
             maxLength={25}
             minLength={2}
-            pattern="[A-Za-z0-9_-]{2,25}"
+            pattern="(?:[A-Za-z0-9_]|-){2,25}"
             autoComplete="off"
             spellCheck={false}
-            className="h-12 w-full rounded-panel border-2 border-brass bg-white/60 px-3 text-liquorice focus:border-liquorice"
+            className="h-12 w-full rounded-panel border-2 border-brass bg-white/60 px-3 text-liquorice outline-none"
           />
         </div>
         <button

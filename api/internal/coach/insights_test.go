@@ -90,6 +90,9 @@ func TestTemplateInsightsWithoutClient(t *testing.T) {
 	if insights.Summary != `We analysed 200 blitz games for the player "Erik" with medium confidence.` {
 		t.Errorf("summary = %q", insights.Summary)
 	}
+	if strings.Contains(insights.Playstyle, "deterministic metrics") {
+		t.Errorf("playstyle = %q", insights.Playstyle)
+	}
 	if len(insights.Strengths) != 1 || len(insights.Weaknesses) != 1 || len(insights.TrainingTips) != 1 {
 		t.Errorf("insights = %+v", insights)
 	}
@@ -161,6 +164,38 @@ func TestGenerateRejectsUnknownMetricAndFallsBack(t *testing.T) {
 	complete, _ := fake.Calls()
 	if complete != 2 {
 		t.Errorf("complete calls = %d, want 2", complete)
+	}
+}
+
+func TestSanitizePlaystyleRemovesRepeatedConfidenceAndLegacyDisclaimer(t *testing.T) {
+	text := "Your confidence is medium. The card leans toward Knight. " +
+		legacyTemplatePlaystyle
+	got := SanitizePlaystyle(text, "medium")
+	if strings.Contains(strings.ToLower(got), "confidence") {
+		t.Errorf("confidence restatement survived: %q", got)
+	}
+	if strings.Contains(got, "deterministic metrics") {
+		t.Errorf("legacy disclaimer survived: %q", got)
+	}
+	if !strings.Contains(got, "The card leans toward Knight.") {
+		t.Errorf("unrelated prose was removed: %q", got)
+	}
+}
+
+func TestGenerateStripsRestatedConfidence(t *testing.T) {
+	payload := strings.Replace(validInsightJSON(),
+		"Patient, then sharp when the board opens.",
+		"Your confidence is medium. Patient, then sharp when the board opens.", 1)
+	fake := &llm.Fake{CompleteFn: func(context.Context, llm.Request, int) (llm.Response, error) {
+		return llm.Response{Text: payload, Model: "m"}, nil
+	}}
+	service := NewService(fake, "m", nil, nil, nil)
+	insights := service.Generate(context.Background(), testAnalysis())
+	if !insights.AIGenerated {
+		t.Fatal("valid response was rejected")
+	}
+	if strings.Contains(strings.ToLower(insights.Playstyle), "confidence") {
+		t.Errorf("playstyle = %q", insights.Playstyle)
 	}
 }
 

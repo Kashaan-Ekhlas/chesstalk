@@ -175,15 +175,19 @@ func (p *Pipeline) Analyze(ctx context.Context, username, timeClass string, prog
 		return AnalyzeResult{}, err
 	}
 
-	games, months, err := p.fetchGames(ctx, username, archives.Archives, report)
+	requestedClass := p.timeClassOverride(timeClass)
+	games, months, err := p.fetchGames(ctx, username, archives.Archives, requestedClass, report)
 	if err != nil {
 		return AnalyzeResult{}, err
 	}
-	filtered := filterGames(games, p.cfg.AnalysisMaxGames)
+	// The global game cap applies to the class that is actually analysed. The
+	// fetch above keeps reading older months until an explicitly requested
+	// class has enough games, so a busy class cannot hide a quiet one.
+	filtered := filterGames(games, 0)
 	if len(filtered) == 0 {
 		return AnalyzeResult{}, fmt.Errorf("%w for %q", ErrNoGames, canonical)
 	}
-	primary, counts, err := chooseTimeClass(filtered, p.timeClassOverride(timeClass))
+	primary, counts, err := chooseTimeClass(filtered, requestedClass)
 	if err != nil {
 		return AnalyzeResult{}, fmt.Errorf("%w for %q", err, canonical)
 	}
@@ -193,6 +197,9 @@ func (p *Pipeline) Analyze(ctx context.Context, username, timeClass string, prog
 		if filtered[i].TimeClass == primary {
 			primaryGames = append(primaryGames, filtered[i])
 		}
+	}
+	if limit := p.cfg.AnalysisMaxGames; limit > 0 && len(primaryGames) > limit {
+		primaryGames = primaryGames[:limit]
 	}
 
 	// Reuse facts that are already stored for the current extraction version.
@@ -431,7 +438,7 @@ func (p *Pipeline) persistPlayer(ctx context.Context, canonical string, profile 
 	return record, nil
 }
 
-func (p *Pipeline) fetchGames(ctx context.Context, username string, archives []string, progress ProgressFunc) ([]chesscom.Game, int, error) {
+func (p *Pipeline) fetchGames(ctx context.Context, username string, archives []string, pinnedClass string, progress ProgressFunc) ([]chesscom.Game, int, error) {
 	if len(archives) == 0 {
 		return nil, 0, fmt.Errorf("%w for %q", ErrNoGames, username)
 	}
@@ -446,8 +453,10 @@ func (p *Pipeline) fetchGames(ctx context.Context, username string, archives []s
 	selected := archives[start:]
 	progress(Progress{Phase: "games", MonthsTotal: len(selected), Message: "fetching monthly archives"})
 
+	pinnedClass = strings.ToLower(strings.TrimSpace(pinnedClass))
 	games := make([]chesscom.Game, 0, 512)
 	fetchedMonths := 0
+	pinnedGames := 0
 	for i := len(selected) - 1; i >= 0; i-- {
 		if err := ctx.Err(); err != nil {
 			return nil, fetchedMonths, err
@@ -471,13 +480,26 @@ func (p *Pipeline) fetchGames(ctx context.Context, username string, archives []s
 			return nil, fetchedMonths, fmt.Errorf("fetch month %04d-%02d: %w", year, month, err)
 		}
 		games = append(games, monthGames.Games...)
+		if pinnedClass != "" {
+			for j := range monthGames.Games {
+				if monthGames.Games[j].TimeClass == pinnedClass && eligibleGame(&monthGames.Games[j]) {
+					pinnedGames++
+				}
+			}
+		}
 		fetchedMonths++
 		progress(Progress{
 			Phase: "games", MonthsDone: fetchedMonths, MonthsTotal: len(selected),
 			GamesTotal: len(games), Message: "fetching monthly archives",
 		})
-		if len(games) >= p.cfg.AnalysisMaxGames {
-			break
+		if limit := p.cfg.AnalysisMaxGames; limit > 0 {
+			if pinnedClass != "" {
+				if pinnedGames >= limit {
+					break
+				}
+			} else if len(games) >= limit {
+				break
+			}
 		}
 	}
 	if len(games) == 0 {

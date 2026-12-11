@@ -71,11 +71,11 @@ export default function RootLayout({
                   required
                   minLength={2}
                   maxLength={25}
-                  pattern="[A-Za-z0-9_-]{2,25}"
+                  pattern="(?:[A-Za-z0-9_]|-){2,25}"
                   placeholder="Chess.com username"
                   autoComplete="off"
                   spellCheck={false}
-                  className="h-11 w-40 rounded-l-panel border-2 border-r-0 border-brass bg-egghead px-3 text-liquorice placeholder:text-brass/70 focus:border-liquorice focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glaze-bright md:w-52"
+                  className="h-11 w-40 rounded-l-panel border-2 border-r-0 border-brass bg-egghead px-3 text-liquorice outline-none placeholder:text-brass/70 md:w-52"
                 />
                 <button
                   type="submit"

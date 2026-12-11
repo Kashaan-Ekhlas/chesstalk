@@ -2,11 +2,28 @@ package coach
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/Kashaan-Ekhlas/chesstalk/internal/analysis"
 )
+
+const legacyTemplatePlaystyle = "Every sentence here is generated from the same deterministic metrics as the card, not from extra scouting."
+
+// confidenceSentence matches a sentence that restates the confidence level.
+// The deterministic opening already names it, so repeating it reads as a bug.
+var confidenceSentence = regexp.MustCompile(`(?i)[^.!?]*(?:\bconfidence(?:\s+level)?\s+(?:is|was)\s+(?:low|medium|high|unknown)\b|\b(?:low|medium|high|unknown)\s+confidence\b)[^.!?]*[.!?]?`)
+
+// SanitizePlaystyle removes the old template disclaimer and any sentence that
+// repeats the confidence level already stated by the summary.
+func SanitizePlaystyle(text, confidence string) string {
+	text = strings.ReplaceAll(text, legacyTemplatePlaystyle, " ")
+	if strings.TrimSpace(confidence) != "" {
+		text = confidenceSentence.ReplaceAllString(text, " ")
+	}
+	return strings.TrimSpace(strings.Join(strings.Fields(text), " "))
+}
 
 // TemplateInsights builds deterministic prose from the card alone. It is used
 // when no LLM key is configured, when the provider fails, and when generated
@@ -18,7 +35,7 @@ func TemplateInsights(current analysis.PlayerAnalysis, generatedAt time.Time) an
 	return analysis.Insights{
 		Summary: SummaryLine(current),
 		Playstyle: fmt.Sprintf(
-			"The profile leans toward %s. Every sentence here is generated from the same deterministic metrics as the card, not from extra scouting.",
+			"The card leans toward %s. The notes below pick out the clearest signals in this sample and turn the main weakness into practice.",
 			titleCase(current.Card.Archetype),
 		),
 		Strengths:     []analysis.InsightItem{templateItem(strength, "strength")},

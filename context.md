@@ -1,6 +1,6 @@
 # Chess Profile Analyzer: Project Context
 
-Last updated: 2026-12-09
+Last updated: 2026-12-11
 
 ## Overview
 
@@ -376,6 +376,40 @@ Per-phase gate, commit and tag entries are appended as phases complete.
 
 ## Review Log
 
+### 2026-12-11 — Phase 7 CodeRabbit round 2 (base `phase-7-complete`, 8 findings)
+
+- **Major question — does an explicit class survive the job?** Confirmed: `AnalyzePayload.TimeClass`
+  is decoded by the handler, passed to `Pipeline.Analyze`, overrides the configured default, and is
+  persisted as `window.time_class`. Added a regression test where a recent blitz month would have
+  exhausted the global cap before an older bullet month.
+- **Major question — are both cache aliases published?** Confirmed: the pipeline and reanalysis
+  write the class key and the `:all` key, and `Analyses.Set` clears each key's negative marker.
+- **Major question — does an empty class mean "all classes"?** Confirmed: the SQL predicate is
+  optional, `LatestAnalysis` passes an empty class, and the store lowercases/trims explicit input.
+- **Major question — does reanalysis leave non-latest classes stale?** Accepted as a documented
+  maintenance limit: `worker reanalyze` rescales the newest card. A class-scoped read with a stale
+  version returns not-found, so the normal analyze path regenerates that class on demand.
+- **Major — global game cap could hide a requested class.** Fixed: archive fetching now keeps
+  reading older months until the pinned class has enough eligible games, and the cap is applied to
+  the selected class after filtering rather than across all classes.
+- **Major — class change could lose a slower response.** Fixed the observed cause: when the URL
+  had no explicit class, refresh used automatic selection while the page showed the current card.
+  Refresh and its poll are now pinned to the visible card's class, and the class picker writes the
+  class to the URL even when its button is already active. Removed per-tab counts, which were
+  snapshots from differently aged cards and made the picker look stale.
+- **Minor — hyphen in the username pattern.** Fixed in all username inputs by using
+  `(?:[A-Za-z0-9_]|-){2,25}`, which is valid under the HTML `v` flag.
+- **Major question — leftover signal-as-second-argument calls.** Refuted: TypeScript and the
+  production build pass, and the only remaining calls use the new third argument.
+
+### 2026-12-11 — Follow-up content and input polish
+
+The scouting report now uses body size for both opening paragraphs; the model/prompt footer and the
+old "every sentence here is deterministic" template sentence are gone. The LLM prompt forbids
+restating the confidence or sample size, and both new and stored reports are sanitised on read so a
+sentence such as "Your confidence is medium." cannot repeat the opening. Search inputs no longer
+draw a focus ring or border highlight when clicked, matching the requested visual behaviour.
+
 ### 2026-12-10 — Phase 7 CodeRabbit round 1 (base `phase-6-complete`, 16 findings)
 
 All 16 findings addressed. Major: the mobile `details` menu now closes on Escape, outside
@@ -667,6 +701,14 @@ Never put real secrets in this file.
 
 ## Changelog
 
+- **2026-12-11 — Scouting-report polish and refresh pinning.** Removed the model/prompt footer and
+  the old deterministic-disclaimer sentence, matched the two opening paragraphs to body size, and
+  stopped the LLM or stored reports from repeating the confidence already stated by the summary.
+  Fixed the refresh bug where a page without `time_class` in its URL could switch from the visible
+  card to the automatic class: refresh and polling now pin the visible class. The time-class
+  picker no longer shows snapshot counts, and search inputs no longer paint a focus ring on click.
+  Why: the report should read as one clean statement, and refreshing a card must never change which
+  time class the reader is looking at.
 - **2026-12-10 — Phase 7 review fixes and time-class UX.** Closed the Phase 7 CodeRabbit
   findings (mobile-menu keyboard dismissal, stale compare responses, focus indicators, radar
   accessibility, reduced motion, coach scroll/IME handling, live-region placement, tier

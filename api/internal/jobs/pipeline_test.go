@@ -396,6 +396,37 @@ func TestPipelineAnalyzeTimeClassOverride(t *testing.T) {
 	}
 }
 
+func TestPipelineAnalyzeExplicitClassBeyondGlobalCap(t *testing.T) {
+	p, up, _ := pipelineFixture()
+	// One recent blitz game would exhaust the global cap before the older
+	// bullet month is read if the cap were applied across classes.
+	p.cfg.AnalysisMaxGames = 1
+	up.archives = []string{
+		"https://api.chess.com/pub/player/erik/games/2024/01",
+		"https://api.chess.com/pub/player/erik/games/2024/02",
+	}
+	up.months = map[string][]chesscom.Game{
+		"2024-02": {
+			{URL: "https://c/blitz-new", PGN: testPGN, TimeClass: "blitz", Rules: "chess",
+				EndTime: 200, Rated: boolPtr(true),
+				White: blitzSide("Erik", "win", 1700), Black: blitzSide("Opp", "resigned", 1600)},
+		},
+		"2024-01": {
+			{URL: "https://c/bullet-old", PGN: testPGN, TimeClass: "bullet", Rules: "chess",
+				EndTime: 100, Rated: boolPtr(true),
+				White: blitzSide("Erik", "win", 1500), Black: blitzSide("Opp", "timeout", 1400)},
+		},
+	}
+
+	result, err := p.Analyze(context.Background(), "erik", "bullet", nil)
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if result.TimeClass != "bullet" || result.Games != 1 {
+		t.Errorf("result = %+v", result)
+	}
+}
+
 func TestPipelineAnalyzeContextCancelled(t *testing.T) {
 	p, _, _ := pipelineFixture()
 	ctx, cancel := context.WithCancel(context.Background())

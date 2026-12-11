@@ -41,12 +41,12 @@ export function SearchForm({
           spellCheck={false}
           maxLength={25}
           minLength={2}
-          pattern="[A-Za-z0-9_-]{2,25}"
+          pattern="(?:[A-Za-z0-9_]|-){2,25}"
           title="2 to 25 letters, digits, underscores or hyphens"
           defaultValue={defaultValue}
           placeholder="Chess.com username"
           aria-describedby={`${id}-hint`}
-          className="h-14 w-full rounded-panel border-2 border-brass bg-egghead px-4 text-liquorice placeholder:text-brass/75 focus:border-liquorice focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glaze-bright"
+          className="h-14 w-full rounded-panel border-2 border-brass bg-egghead px-4 text-liquorice outline-none placeholder:text-brass/75"
         />
       </div>
       <div className={compact ? "sm:pt-0" : "sm:pt-[1.85rem]"}>

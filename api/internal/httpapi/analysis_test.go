@@ -167,6 +167,37 @@ func TestAnalyzeEnqueuesFirstAnalysis(t *testing.T) {
 	}
 }
 
+func TestRepairAnalysisBodyRewritesOldReport(t *testing.T) {
+	doc := analysis.PlayerAnalysis{
+		Player:     analysis.Player{Username: "erik", DisplayUsername: "Erik"},
+		Window:     analysis.Window{TimeClass: "blitz", GamesAnalyzed: 200},
+		Confidence: analysis.Confidence{Level: "medium"},
+		Insights: &analysis.Insights{
+			Summary:   "Hello Erik, welcome back.",
+			Playstyle: "Your confidence is medium. Patient, then sharp.",
+		},
+	}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repairedBody := repairAnalysisBody(body, time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC))
+	var repaired analysis.PlayerAnalysis
+	if err := json.Unmarshal(repairedBody, &repaired); err != nil {
+		t.Fatalf("repaired body = %s", repairedBody)
+	}
+	want := `We analysed 200 blitz games for the player "Erik" with medium confidence.`
+	if repaired.Insights == nil || repaired.Insights.Summary != want {
+		t.Errorf("summary = %+v", repaired.Insights)
+	}
+	if strings.Contains(strings.ToLower(repaired.Insights.Playstyle), "confidence") {
+		t.Errorf("playstyle = %q", repaired.Insights.Playstyle)
+	}
+	if !strings.Contains(repaired.Insights.Playstyle, "Patient, then sharp.") {
+		t.Errorf("playstyle lost content: %q", repaired.Insights.Playstyle)
+	}
+}
+
 func TestAnalyzePinsRequestedTimeClass(t *testing.T) {
 	st := &fakeStore{playerErr: store.ErrNotFound}
 	rec := doRequest(t, apiServer(st), http.MethodPost, "/api/v1/players/Erik/analyze?time_class=blitz")
