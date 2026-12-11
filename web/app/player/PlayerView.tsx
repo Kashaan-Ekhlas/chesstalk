@@ -280,9 +280,9 @@ export function PlayerView() {
             <p className="text-center text-sm text-egghead-dim">
               {analysisData.card.provisional
                 ? analysisData.confidence.level === "low"
-                  ? `Provisional read: only ${formatCount(analysisData.confidence.games)} games. Treat it as a hint, not a verdict.`
+                  ? "Provisional read: treat this small sample as a hint, not a verdict."
                   : "Provisional read: no single axis dominates, so the archetype is a guess. The numbers still hold."
-                : `${titleCase(analysisData.confidence.level)} confidence from ${formatCount(analysisData.confidence.games)} games. Scores are heuristics for insight and fun.`}
+                : "Scores are heuristics for insight and fun."}
             </p>
             <p className="text-center text-sm">
               <a
